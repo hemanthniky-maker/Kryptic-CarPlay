@@ -17,6 +17,9 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -223,6 +226,25 @@ fun BrowserScreen(
     val latestAdShieldEnabled = remember { AtomicBoolean(settings.adBlockerEnabled) }
     latestBlockRedirects.set(settings.blockExternalRedirects)
     latestAdShieldEnabled.set(settings.adBlockerEnabled)
+
+    // Register Brave-style document-start json-prune scriptlet on YouTube BEFORE inline scripts execute
+    DisposableEffect(webView, settings.adBlockerEnabled) {
+        var handler: ScriptHandler? = null
+        if (settings.adBlockerEnabled &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        ) {
+            runCatching {
+                handler = WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    AdBlocker.buildDocumentStartYouTubeScript(),
+                    setOf("https://*.youtube.com", "https://youtube.com", "https://m.youtube.com")
+                )
+            }
+        }
+        onDispose {
+            runCatching { handler?.remove() }
+        }
+    }
 
     // Configure WebView clients & SPA Google Sign-In input bridge
     DisposableEffect(webView) {

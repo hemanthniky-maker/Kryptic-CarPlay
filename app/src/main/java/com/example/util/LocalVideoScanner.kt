@@ -211,9 +211,18 @@ object LocalVideoScanner {
         bitmap
     }
 
+    fun canReadUri(context: Context, uri: Uri): Boolean {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.read()
+                true
+            } ?: false
+        }.getOrDefault(false)
+    }
+
     /**
-     * Attempts to auto-discover a sibling subtitle file (.srt, .ass, .ssa, .vtt) with the same base name
-     * inside MediaStore.Files when available on the device.
+     * Attempts to auto-discover a readable sibling subtitle file (.srt, .ass, .ssa, .vtt) with the same base name
+     * inside MediaStore.Files when available on the device. Skips URIs denied by scoped storage.
      */
     suspend fun findMatchingSidecarSubtitle(context: Context, videoFileName: String): Uri? =
         withContext(Dispatchers.IO) {
@@ -241,9 +250,12 @@ object LocalVideoScanner {
                     candidateNames.toTypedArray(),
                     null
                 )?.use { cursor ->
-                    if (cursor.moveToFirst()) {
-                        val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID))
-                        return@withContext ContentUris.withAppendedId(collection, id)
+                    val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                    while (cursor.moveToNext()) {
+                        val candidate = ContentUris.withAppendedId(collection, cursor.getLong(idIdx))
+                        if (canReadUri(context, candidate)) {
+                            return@withContext candidate
+                        }
                     }
                 }
             }

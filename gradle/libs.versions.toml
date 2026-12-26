@@ -43,6 +43,7 @@ googleid = "1.1.1"
 carApp = "1.8.0"
 media3 = "1.11.1"
 nextlibMedia3Ext = "1.11.1-0.19.0"
+webkit = "1.18.0"
 
 
 [libraries]
@@ -102,6 +103,7 @@ androidx-media3-exoplayer = { group = "androidx.media3", name = "media3-exoplaye
 androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
 androidx-media3-common = { group = "androidx.media3", name = "media3-common", version.ref = "media3" }
 nextlib-media3ext = { group = "io.github.anilbeesetti", name = "nextlib-media3ext", version.ref = "nextlibMedia3Ext" }
+androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 
 
 [plugins]

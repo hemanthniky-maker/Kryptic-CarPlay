@@ -89,6 +89,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -97,6 +98,8 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.example.R
 import com.example.ui.components.AudioTrackPickerMenu
 import com.example.ui.components.MediaTrackOption
@@ -150,6 +153,9 @@ fun LocalVideoPlayerScreen(
 
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
+    var hasRenderedFirstFrame by remember { mutableStateOf(false) }
+    var bufferingElapsedSec by remember { mutableIntStateOf(0) }
+    var playerStateLabel by remember { mutableStateOf("Preparing") }
     var isMuted by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var aspectMode by remember { mutableStateOf(VideoAspectMode.FIT) }
@@ -165,6 +171,7 @@ fun LocalVideoPlayerScreen(
     var didAutoFallbackToSw by remember(video.uriString) { mutableStateOf(initialDecoder == VideoDecoderMode.SW) }
     var didShowHeavy4kTip by remember(video.uriString) { mutableStateOf(false) }
     var resumePlayWhenReady by remember(video.uriString) { mutableStateOf(true) }
+    var retryNonce by remember(video.uriString) { mutableIntStateOf(0) }
 
     var externalSubtitleUri by remember(video.uriString) {
         mutableStateOf(video.savedSubtitleUri?.let { runCatching { Uri.parse(it) }.getOrNull() })
@@ -186,7 +193,7 @@ fun LocalVideoPlayerScreen(
         }
     }
 
-    val exoPlayer = remember(video.uriString, decoderMode) {
+    val exoPlayer = remember(video.uriString, decoderMode, retryNonce) {
         val renderersFactory = NextRenderersFactory(context)
             .setExtensionRendererMode(
                 if (decoderMode == VideoDecoderMode.SW) {
@@ -202,8 +209,18 @@ fun LocalVideoPlayerScreen(
                 .setExceedRendererCapabilitiesIfNecessary(true)
                 .build()
         }
+        // Fast-start LoadControl so 4K SW decoding doesn't stall filling 2.5s before Frame 1
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                10_000,
+                30_000,
+                500,
+                1_000
+            )
+            .build()
         ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
             .build()
             .apply {
                 playWhenReady = resumePlayWhenReady
@@ -235,17 +252,49 @@ fun LocalVideoPlayerScreen(
         hasUnsupportedSelectedAudio = audioTracks.isNotEmpty() && audioTracks.none { it.isSupported }
     }
 
-    // Prepare media item initially and whenever an external subtitle is attached
+    // Prepare media item initially and whenever an external subtitle is attached.
+    // Validate sidecar subtitle readability first so denied scoped-storage URIs never hang ExoPlayer.
     LaunchedEffect(exoPlayer, externalSubtitleUri) {
         val resumeTarget = if (currentPosMs > 0L) currentPosMs else video.savedPositionMs
         errorText = null
-        exoPlayer.setMediaItem(buildMediaItem(externalSubtitleUri), resumeTarget.coerceAtLeast(0L))
+        hasRenderedFirstFrame = false
+        bufferingElapsedSec = 0
+        isBuffering = true
+        playerStateLabel = "Preparing"
+        val candidateSub = externalSubtitleUri
+        val safeSubUri = if (candidateSub != null) {
+            val readable = withContext(Dispatchers.IO) {
+                LocalVideoScanner.canReadUri(context, candidateSub)
+            }
+            if (readable) {
+                candidateSub
+            } else {
+                externalSubtitleUri = null
+                null
+            }
+        } else {
+            null
+        }
+        exoPlayer.setMediaItem(buildMediaItem(safeSubUri), resumeTarget.coerceAtLeast(0L))
         exoPlayer.prepare()
-        if (externalSubtitleUri != null) {
+        if (safeSubUri != null) {
             exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                 .buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .build()
+        }
+    }
+
+    // Count seconds spent buffering before first frame so user gets live status & recovery options after 8s
+    LaunchedEffect(exoPlayer, isBuffering, hasRenderedFirstFrame, errorText) {
+        if (isBuffering && !hasRenderedFirstFrame && errorText == null) {
+            bufferingElapsedSec = 0
+            while (isBuffering && !hasRenderedFirstFrame && errorText == null) {
+                delay(1000L)
+                bufferingElapsedSec++
+            }
+        } else {
+            bufferingElapsedSec = 0
         }
     }
 
@@ -264,7 +313,14 @@ fun LocalVideoPlayerScreen(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                isBuffering = playbackState == Player.STATE_BUFFERING
+                playerStateLabel = when (playbackState) {
+                    Player.STATE_IDLE -> "Idle"
+                    Player.STATE_BUFFERING -> "Buffering"
+                    Player.STATE_READY -> "Ready"
+                    Player.STATE_ENDED -> "Ended"
+                    else -> "Loading"
+                }
+                isBuffering = playbackState == Player.STATE_BUFFERING && !hasRenderedFirstFrame
                 if (playbackState == Player.STATE_READY && exoPlayer.duration > 0L) {
                     durationMs = exoPlayer.duration
                 }
@@ -272,6 +328,12 @@ fun LocalVideoPlayerScreen(
                     onSaveProgress(0L, durationMs, externalSubtitleUri?.toString())
                     hudVisible = true
                 }
+            }
+
+            override fun onRenderedFirstFrame() {
+                hasRenderedFirstFrame = true
+                isBuffering = false
+                playerStateLabel = "Playing"
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -482,12 +544,88 @@ fun LocalVideoPlayerScreen(
         )
 
         if (isBuffering && errorText == null) {
-            CircularProgressIndicator(
-                color = TealPrimary,
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
-                    .size(48.dp)
                     .align(Alignment.Center)
-            )
+                    .padding(horizontal = 24.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = TealPrimary,
+                    modifier = Modifier.size(48.dp)
+                )
+                if (bufferingElapsedSec >= 8 && !hasRenderedFirstFrame) {
+                    val modeText = if (decoderMode == VideoDecoderMode.SW) "SW" else "HW+"
+                    val resText = video.resolutionLabel ?: "${video.width}×${video.height}"
+                    Surface(
+                        color = ObsidianBase.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(16.dp)
+                        ) {
+                            Text(
+                                text = "Still $playerStateLabel (${bufferingElapsedSec}s) · $resText · $modeText",
+                                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                                color = AmberParked
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Button(
+                                    onClick = {
+                                        currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                        resumePlayWhenReady = true
+                                        didAutoFallbackToSw = true
+                                        decoderMode = if (decoderMode == VideoDecoderMode.SW) {
+                                            VideoDecoderMode.HW_PLUS
+                                        } else {
+                                            VideoDecoderMode.SW
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = TealPrimary, contentColor = OnTeal),
+                                    shape = CircleShape,
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text(
+                                        text = if (decoderMode == VideoDecoderMode.SW) "Try HW+" else "Try SW",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (externalSubtitleUri != null) {
+                                    Button(
+                                        onClick = {
+                                            externalSubtitleUri = null
+                                            isSubtitlesOff = true
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = TealContainer, contentColor = TealPrimary),
+                                        shape = CircleShape,
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text("No subs")
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                        resumePlayWhenReady = true
+                                        retryNonce++
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = ObsidianBase, contentColor = Color.White),
+                                    shape = CircleShape,
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Unsupported audio warning banner

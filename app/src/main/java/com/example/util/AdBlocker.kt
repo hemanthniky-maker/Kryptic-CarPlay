@@ -131,6 +131,130 @@ object AdBlocker {
     }
 
     /**
+     * Brave-inspired document-start scriptlet (`json-prune` + `ytInitialPlayerResponse` property trap)
+     * injected via WebViewCompat.addDocumentStartJavaScript so it executes BEFORE YouTube's inline
+     * player initialization script — eliminating the 10-15s first-video ad-timeout stall.
+     */
+    fun buildDocumentStartYouTubeScript(): String {
+        return """
+            (function() {
+                if (window.__krypticDocStartActive) return;
+                window.__krypticDocStartActive = true;
+
+                function hasAdString(str) {
+                    return typeof str === 'string' && (
+                        str.indexOf('adPlacements') !== -1 ||
+                        str.indexOf('playerAds') !== -1 ||
+                        str.indexOf('adSlots') !== -1 ||
+                        str.indexOf('adBreakHeartbeatParams') !== -1
+                    );
+                }
+
+                function pruneAdKeys(obj, depth) {
+                    if (!obj || typeof obj !== 'object' || depth > 5) return obj;
+                    try {
+                        if ('adPlacements' in obj) obj.adPlacements = [];
+                        if ('playerAds' in obj) obj.playerAds = [];
+                        if ('adSlots' in obj) obj.adSlots = [];
+                        if ('adBreakHeartbeatParams' in obj) delete obj.adBreakHeartbeatParams;
+                        if ('adBreakParams' in obj) delete obj.adBreakParams;
+                        if (obj.videoDetails && obj.adParams) delete obj.adParams;
+                        if (obj.playerResponse && typeof obj.playerResponse === 'object') {
+                            pruneAdKeys(obj.playerResponse, depth + 1);
+                        }
+                        if (Array.isArray(obj.onResponseReceivedEndpoints)) {
+                            for (var i = 0; i < obj.onResponseReceivedEndpoints.length; i++) {
+                                pruneAdKeys(obj.onResponseReceivedEndpoints[i], depth + 1);
+                            }
+                        }
+                        if (Array.isArray(obj)) {
+                            for (var j = 0; j < obj.length && j < 40; j++) {
+                                if (obj[j] && typeof obj[j] === 'object' && obj[j].playerResponse) {
+                                    pruneAdKeys(obj[j].playerResponse, depth + 1);
+                                }
+                            }
+                        }
+                    } catch (e) {}
+                    return obj;
+                }
+
+                // 1) Trap ytInitialPlayerResponse BEFORE inline <script> writes it
+                try {
+                    var _ytResp = window.ytInitialPlayerResponse;
+                    if (_ytResp) pruneAdKeys(_ytResp, 0);
+                    Object.defineProperty(window, 'ytInitialPlayerResponse', {
+                        configurable: true,
+                        get: function() { return _ytResp; },
+                        set: function(val) { _ytResp = pruneAdKeys(val, 0); }
+                    });
+                } catch (e) {}
+
+                // 2) Hook JSON.parse for inline & SPA player payloads
+                try {
+                    var origParse = JSON.parse;
+                    JSON.parse = function(text, reviver) {
+                        var res = origParse.apply(this, arguments);
+                        if (hasAdString(text)) {
+                            return pruneAdKeys(res, 0);
+                        }
+                        return res;
+                    };
+                } catch (e) {}
+
+                // 3) Hook fetch Response.prototype.json and .text for /youtubei/v1/player & /next
+                try {
+                    if (typeof Response !== 'undefined' && Response.prototype) {
+                        if (Response.prototype.json) {
+                            var origJson = Response.prototype.json;
+                            Response.prototype.json = function() {
+                                return origJson.apply(this, arguments).then(function(data) {
+                                    return pruneAdKeys(data, 0);
+                                });
+                            };
+                        }
+                        if (Response.prototype.text) {
+                            var origText = Response.prototype.text;
+                            Response.prototype.text = function() {
+                                var respUrl = (this && this.url) ? String(this.url) : '';
+                                return origText.apply(this, arguments).then(function(txt) {
+                                    if (hasAdString(txt) && (respUrl.indexOf('/youtubei/') !== -1 || respUrl.indexOf('youtube.com') !== -1 || !respUrl)) {
+                                        try {
+                                            return JSON.stringify(pruneAdKeys(JSON.parse(txt), 0));
+                                        } catch (e) {}
+                                    }
+                                    return txt;
+                                });
+                            };
+                        }
+                    }
+                } catch (e) {}
+
+                // 4) Hook XMLHttpRequest.prototype.responseText for legacy player calls
+                try {
+                    var desc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, 'responseText');
+                    if (desc && desc.get) {
+                        Object.defineProperty(XMLHttpRequest.prototype, 'responseText', {
+                            configurable: true,
+                            get: function() {
+                                var raw = desc.get.call(this);
+                                if (hasAdString(raw)) {
+                                    try {
+                                        var reqUrl = String(this.responseURL || '');
+                                        if (!reqUrl || reqUrl.indexOf('/youtubei/') !== -1 || reqUrl.indexOf('youtube.com') !== -1) {
+                                            return JSON.stringify(pruneAdKeys(JSON.parse(raw), 0));
+                                        }
+                                    } catch (e) {}
+                                }
+                                return raw;
+                            }
+                        });
+                    }
+                } catch (e) {}
+            })();
+        """.trimIndent()
+    }
+
+    /**
      * Injects cosmetic ad-hiding CSS on all sites, strips YouTube pre-roll/mid-roll ad payloads
      * directly from JSON responses (preventing 5-6s ad-load waits), and runs a lightweight debounced
      * fallback skip/fast-forward handler for any remaining server-side ad slots.
@@ -188,45 +312,47 @@ object AdBlocker {
                 if (window.__parkPlayShieldActive) return 'ALREADY_ACTIVE';
                 window.__parkPlayShieldActive = true;
 
-                // 1) Strip YouTube ad arrays directly from parsed player JSON so videos start instantly
-                function stripAdKeys(obj) {
-                    if (!obj || typeof obj !== 'object') return obj;
+                // 1) Fallback ad-key stripper when document-start scriptlet is unavailable on older WebViews
+                if (!window.__krypticDocStartActive) {
+                    function stripAdKeys(obj) {
+                        if (!obj || typeof obj !== 'object') return obj;
+                        try {
+                            if ('adPlacements' in obj) obj.adPlacements = [];
+                            if ('playerAds' in obj) obj.playerAds = [];
+                            if ('adSlots' in obj) obj.adSlots = [];
+                            if ('adBreakHeartbeatParams' in obj) delete obj.adBreakHeartbeatParams;
+                            if (obj.playerResponse && typeof obj.playerResponse === 'object') {
+                                stripAdKeys(obj.playerResponse);
+                            }
+                            if (obj.videoDetails && obj.adParams) {
+                                delete obj.adParams;
+                            }
+                        } catch (e) {}
+                        return obj;
+                    }
+
                     try {
-                        if ('adPlacements' in obj) obj.adPlacements = [];
-                        if ('playerAds' in obj) obj.playerAds = [];
-                        if ('adSlots' in obj) obj.adSlots = [];
-                        if ('adBreakHeartbeatParams' in obj) delete obj.adBreakHeartbeatParams;
-                        if (obj.playerResponse && typeof obj.playerResponse === 'object') {
-                            stripAdKeys(obj.playerResponse);
+                        if (window.ytInitialPlayerResponse) {
+                            stripAdKeys(window.ytInitialPlayerResponse);
                         }
-                        if (obj.videoDetails && obj.adParams) {
-                            delete obj.adParams;
+                        var origParse = JSON.parse;
+                        JSON.parse = function() {
+                            var res = origParse.apply(this, arguments);
+                            if (res && typeof res === 'object' && ('adPlacements' in res || 'playerAds' in res || 'adSlots' in res)) {
+                                stripAdKeys(res);
+                            }
+                            return res;
+                        };
+                        if (typeof Response !== 'undefined' && Response.prototype && Response.prototype.json) {
+                            var origJson = Response.prototype.json;
+                            Response.prototype.json = function() {
+                                return origJson.apply(this, arguments).then(function(data) {
+                                    return stripAdKeys(data);
+                                });
+                            };
                         }
                     } catch (e) {}
-                    return obj;
                 }
-
-                try {
-                    if (window.ytInitialPlayerResponse) {
-                        stripAdKeys(window.ytInitialPlayerResponse);
-                    }
-                    var origParse = JSON.parse;
-                    JSON.parse = function() {
-                        var res = origParse.apply(this, arguments);
-                        if (res && typeof res === 'object' && ('adPlacements' in res || 'playerAds' in res || 'adSlots' in res)) {
-                            stripAdKeys(res);
-                        }
-                        return res;
-                    };
-                    if (typeof Response !== 'undefined' && Response.prototype && Response.prototype.json) {
-                        var origJson = Response.prototype.json;
-                        Response.prototype.json = function() {
-                            return origJson.apply(this, arguments).then(function(data) {
-                                return stripAdKeys(data);
-                            });
-                        };
-                    }
-                } catch (e) {}
 
                 // 2) Lightweight debounced fallback skipper for any server-side ad slots
                 var savedMuted = null;
