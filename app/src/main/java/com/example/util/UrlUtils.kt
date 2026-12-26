@@ -59,8 +59,9 @@ object UrlUtils {
     }
 
     fun smartDesktopModeForUrl(url: String, defaultDesktop: Boolean): Boolean {
-        // Mobile view by default on phone screens so sites never glitch with desktop viewports.
-        // Users can still toggle Desktop mode per session from the browser Menu.
+        // Streaming sites (Netflix, JioHotstar, Apple TV+, Prime Video) require Desktop view.
+        // All other sites keep their current default (mobile unless toggled by the user).
+        if (isDrmStreamingSite(url)) return true
         return defaultDesktop
     }
 

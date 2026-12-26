@@ -820,8 +820,8 @@ fun BrowserScreen(
                 )
             }
 
-            // Short dismissible DRM notice for Netflix / JioHotstar / Apple TV+ / Prime Video
-            if (showDrmBanner && showSlimBar && dismissedDrmForUrl != state.currentUrl) {
+            // Short dismissible hint only if a streaming site is somehow in Mobile view
+            if (showDrmBanner && !state.isDesktopMode && showSlimBar && dismissedDrmForUrl != state.currentUrl) {
                 Surface(
                     color = ConsoleSurfaceHigh,
                     modifier = Modifier

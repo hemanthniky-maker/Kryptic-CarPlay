@@ -65,7 +65,7 @@ data class BrowserUiState(
     val isDesktopMode: Boolean = false,
     val isNativeFullscreen: Boolean = false,
     val isCinemaExpanded: Boolean = false,
-    val videoAspectMode: VideoAspectMode = VideoAspectMode.FILL,
+    val videoAspectMode: VideoAspectMode = VideoAspectMode.FIT,
     val videoPlayerState: VideoPlayerState = VideoPlayerState(),
     val isToolbarCollapsed: Boolean = false,
     val blockedAdsCount: Int = 0,
@@ -321,13 +321,22 @@ class ParkPlayViewModel(
     }
 
     fun onPageStarted(url: String) {
+        val host = UrlUtils.extractHost(url).lowercase()
+        val autoDesktopForStream = UrlUtils.isDrmStreamingSite(url) &&
+            !_browserState.value.isDesktopMode &&
+            !settings.value.mobileHosts.contains(host)
         _browserState.update {
             it.copy(
                 currentUrl = url,
+                isDesktopMode = if (autoDesktopForStream) true else it.isDesktopMode,
                 isLoading = true,
                 errorMessage = null,
                 hasStartedSession = true
             )
+        }
+        if (autoDesktopForStream) {
+            _browserCommands.tryEmit(BrowserCommand.SetDesktopMode(true))
+            _browserCommands.tryEmit(BrowserCommand.Reload)
         }
     }
 

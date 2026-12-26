@@ -32,7 +32,7 @@
     <string name="browser_reload">Reload</string>
     <string name="browser_stop">Stop</string>
     <string name="browser_home">Home</string>
-    <string name="browser_drm_notice">If playback is blocked here, this site requires DRM not supported in WebView.</string>
+    <string name="browser_drm_notice">Switch to Desktop view in the menu for protected streaming playback.</string>
     <string name="browser_loading_page">Loading page…</string>
     <string name="browser_opening_site">Opening %1$s…</string>
     <string name="browser_bookmark">Bookmark page</string>
