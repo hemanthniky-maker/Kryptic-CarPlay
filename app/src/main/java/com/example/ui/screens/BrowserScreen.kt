@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -431,6 +432,20 @@ fun BrowserScreen(
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 if (!title.isNullOrBlank()) {
                     onTitleReceived(title)
+                }
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val origin = request.origin
+                val isHttps = origin?.scheme.equals("https", ignoreCase = true)
+                val drmResources = request.resources.filter {
+                    it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+                }.toTypedArray()
+                if (isHttps && drmResources.isNotEmpty()) {
+                    request.grant(drmResources)
+                } else {
+                    request.deny()
                 }
             }
 

@@ -136,7 +136,12 @@ class ParkPlayViewModel(
         val currentSettings = settings.value
         val resolved = UrlUtils.resolveInput(rawInput, currentSettings.searchEngine)
         if (resolved.isBlank()) return
-        val smartDesktop = UrlUtils.smartDesktopModeForUrl(resolved, currentSettings.desktopModeDefault)
+        val baseHost = UrlUtils.extractHost(resolved).lowercase()
+        val smartDesktop = when {
+            currentSettings.desktopHosts.contains(baseHost) -> true
+            currentSettings.mobileHosts.contains(baseHost) -> false
+            else -> UrlUtils.smartDesktopModeForUrl(resolved, currentSettings.desktopModeDefault)
+        }
         val adapted = UrlUtils.adaptUrlForDesktopMode(resolved, smartDesktop)
         val previousHost = _browserState.value.currentUrl.takeIf { it.isNotBlank() }?.let { UrlUtils.extractHost(it) }
         val nextHost = UrlUtils.extractHost(adapted)
@@ -185,7 +190,8 @@ class ParkPlayViewModel(
 
     fun toggleDesktopMode() {
         val nextDesktop = !_browserState.value.isDesktopMode
-        val adaptedUrl = UrlUtils.adaptUrlForDesktopMode(_browserState.value.currentUrl, nextDesktop)
+        val currentUrl = _browserState.value.currentUrl
+        val adaptedUrl = UrlUtils.adaptUrlForDesktopMode(currentUrl, nextDesktop)
         _browserState.update {
             it.copy(
                 isDesktopMode = nextDesktop,
@@ -193,6 +199,12 @@ class ParkPlayViewModel(
                 isCinemaExpanded = false,
                 errorMessage = null
             )
+        }
+        val host = currentUrl.takeIf { it.isNotBlank() }?.let { UrlUtils.extractHost(it).lowercase() }
+        if (!host.isNullOrBlank()) {
+            viewModelScope.launch {
+                settingsRepository.setSiteDesktopMode(host, nextDesktop)
+            }
         }
         _browserCommands.tryEmit(BrowserCommand.SetDesktopMode(nextDesktop))
         _browserCommands.tryEmit(BrowserCommand.LoadUrl(adaptedUrl))

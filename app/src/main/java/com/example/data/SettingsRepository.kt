@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -27,6 +28,8 @@ class SettingsRepository(private val context: Context) {
         val SEARCH_ENGINE = stringPreferencesKey("search_engine")
         val SAFETY_ACKNOWLEDGED = booleanPreferencesKey("safety_acknowledged")
         val LAST_URL = stringPreferencesKey("last_url")
+        val DESKTOP_HOSTS = stringSetPreferencesKey("desktop_hosts")
+        val MOBILE_HOSTS = stringSetPreferencesKey("mobile_hosts")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data
@@ -49,7 +52,9 @@ class SettingsRepository(private val context: Context) {
                 adBlockerEnabled = prefs[Keys.AD_BLOCKER_ENABLED] ?: true,
                 searchEngine = engine,
                 safetyAcknowledged = prefs[Keys.SAFETY_ACKNOWLEDGED] ?: false,
-                lastUrl = prefs[Keys.LAST_URL] ?: ""
+                lastUrl = prefs[Keys.LAST_URL] ?: "",
+                desktopHosts = prefs[Keys.DESKTOP_HOSTS] ?: emptySet(),
+                mobileHosts = prefs[Keys.MOBILE_HOSTS] ?: emptySet()
             )
         }
 
@@ -88,6 +93,24 @@ class SettingsRepository(private val context: Context) {
     suspend fun setLastUrl(url: String) {
         if (url.isNotBlank() && url != "about:blank") {
             context.dataStore.edit { it[Keys.LAST_URL] = url }
+        }
+    }
+
+    suspend fun setSiteDesktopMode(host: String, enabled: Boolean) {
+        val normalized = host.trim().lowercase()
+        if (normalized.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val nextDesktop = (prefs[Keys.DESKTOP_HOSTS] ?: emptySet()).toMutableSet()
+            val nextMobile = (prefs[Keys.MOBILE_HOSTS] ?: emptySet()).toMutableSet()
+            if (enabled) {
+                nextDesktop.add(normalized)
+                nextMobile.remove(normalized)
+            } else {
+                nextMobile.add(normalized)
+                nextDesktop.remove(normalized)
+            }
+            prefs[Keys.DESKTOP_HOSTS] = nextDesktop
+            prefs[Keys.MOBILE_HOSTS] = nextMobile
         }
     }
 }

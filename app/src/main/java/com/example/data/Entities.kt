@@ -54,5 +54,7 @@ data class AppSettings(
     val adBlockerEnabled: Boolean = true,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val safetyAcknowledged: Boolean = false,
-    val lastUrl: String = ""
+    val lastUrl: String = "",
+    val desktopHosts: Set<String> = emptySet(),
+    val mobileHosts: Set<String> = emptySet()
 )
