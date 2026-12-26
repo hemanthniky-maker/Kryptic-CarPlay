@@ -48,3 +48,18 @@ interface HistoryDao {
     @Query("DELETE FROM history")
     suspend fun clearAll()
 }
+
+@Dao
+interface LocalVideoProgressDao {
+    @Query("SELECT * FROM local_video_progress ORDER BY lastPlayedAt DESC")
+    fun observeAll(): Flow<List<LocalVideoProgressEntity>>
+
+    @Query("SELECT * FROM local_video_progress WHERE uri = :uri LIMIT 1")
+    suspend fun getByUri(uri: String): LocalVideoProgressEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(progress: LocalVideoProgressEntity)
+
+    @Query("DELETE FROM local_video_progress WHERE uri = :uri")
+    suspend fun deleteByUri(uri: String)
+}

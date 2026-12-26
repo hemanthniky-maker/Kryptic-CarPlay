@@ -53,12 +53,16 @@ import com.example.ui.components.BookmarkEditorDialog
 import com.example.ui.components.ParkPlayBottomBar
 import com.example.ui.components.ParkPlayNavRail
 import com.example.ui.components.ParkedSafetyDialog
+import androidx.compose.ui.platform.LocalContext
 import com.example.ui.screens.BrowserScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.LocalVideoPlayerScreen
+import com.example.ui.screens.LocalVideosScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.state.AppDestination
 import com.example.ui.state.BrowserCommand
+import com.example.ui.state.LocalMediaViewModel
 import com.example.ui.state.ParkPlayViewModel
 import com.example.ui.theme.ConsoleBorder
 import com.example.ui.theme.ConsoleSurfaceHigh
@@ -99,12 +103,16 @@ class MainActivity : ComponentActivity() {
             settingsRepository = appContainer.settingsRepository
         )
 
+        val localMediaFactory = LocalMediaViewModel.Factory(repository = appContainer.repository)
+
         setContent {
             ParkPlayTheme {
                 val viewModel: ParkPlayViewModel = viewModel(factory = factory)
+                val localMediaViewModel: LocalMediaViewModel = viewModel(factory = localMediaFactory)
                 val isExternalCarDisplay = remember { isOnExternalDisplay() }
                 ParkPlayRoot(
                     viewModel = viewModel,
+                    localMediaViewModel = localMediaViewModel,
                     isExternalCarDisplay = isExternalCarDisplay,
                     touchRecoveryTick = touchRecoveryTick.intValue,
                     onPlaybackWakeLockChanged = { shouldHold ->
@@ -237,6 +245,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ParkPlayRoot(
     viewModel: ParkPlayViewModel,
+    localMediaViewModel: LocalMediaViewModel,
     isExternalCarDisplay: Boolean,
     touchRecoveryTick: Int,
     onPlaybackWakeLockChanged: (Boolean) -> Unit,
@@ -244,8 +253,10 @@ private fun ParkPlayRoot(
     onImmersiveModeChanged: (Boolean) -> Unit,
     onLandscapeLockChanged: (Boolean) -> Unit
 ) {
+    val context = LocalContext.current
     val currentDest by viewModel.currentDestination.collectAsStateWithLifecycle()
     val browserState by viewModel.browserState.collectAsStateWithLifecycle()
+    val localMediaState by localMediaViewModel.uiState.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -260,35 +271,51 @@ private fun ParkPlayRoot(
     var showBookmarkDialog by remember { mutableStateOf(false) }
     var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
 
+    val isLocalVideoPlaying = currentDest == AppDestination.VIDEOS && localMediaState.activeVideo != null
+
     // Hold partial wake lock during active media session so playback continues with phone screen off
-    LaunchedEffect(browserState.hasStartedSession, browserState.isNativeFullscreen, browserState.isCinemaExpanded, isExternalCarDisplay) {
+    LaunchedEffect(
+        browserState.hasStartedSession,
+        browserState.isNativeFullscreen,
+        browserState.isCinemaExpanded,
+        isLocalVideoPlaying,
+        isExternalCarDisplay
+    ) {
         val keepCpuAwake = browserState.hasStartedSession ||
             browserState.isNativeFullscreen ||
             browserState.isCinemaExpanded ||
+            isLocalVideoPlaying ||
             isExternalCarDisplay
         onPlaybackWakeLockChanged(keepCpuAwake)
     }
 
     // Apply keep-screen-on window flag only on phone display (never force phone screen on in car)
-    LaunchedEffect(settings.keepScreenOn, currentDest, browserState.isNativeFullscreen, browserState.isCinemaExpanded) {
+    LaunchedEffect(
+        settings.keepScreenOn,
+        currentDest,
+        browserState.isNativeFullscreen,
+        browserState.isCinemaExpanded,
+        isLocalVideoPlaying
+    ) {
         val shouldStayAwake = settings.keepScreenOn && (
             currentDest == AppDestination.BROWSER ||
                 browserState.isNativeFullscreen ||
-                browserState.isCinemaExpanded
+                browserState.isCinemaExpanded ||
+                isLocalVideoPlaying
             )
         onKeepScreenOnChanged(shouldStayAwake)
     }
 
-    // Apply immersive system bar hiding during fullscreen video or cinema expand
-    val isImmersive = currentDest == AppDestination.BROWSER &&
-        (browserState.isNativeFullscreen || browserState.isCinemaExpanded)
+    // Apply immersive system bar hiding during fullscreen video, cinema expand, or local video playback
+    val isImmersive = isLocalVideoPlaying || (currentDest == AppDestination.BROWSER &&
+        (browserState.isNativeFullscreen || browserState.isCinemaExpanded))
     LaunchedEffect(isImmersive) {
         onImmersiveModeChanged(isImmersive)
     }
 
     // Apply landscape orientation lock
-    LaunchedEffect(isLandscapeLocked) {
-        onLandscapeLockChanged(isLandscapeLocked)
+    LaunchedEffect(isLandscapeLocked, isLocalVideoPlaying, settings.autoLandscapeFullscreen) {
+        onLandscapeLockChanged(isLandscapeLocked || (isLocalVideoPlaying && settings.autoLandscapeFullscreen))
     }
 
     // Collect toast/snackbar notifications
@@ -299,7 +326,11 @@ private fun ParkPlayRoot(
     }
 
     // Back handler for secondary non-browser tabs to return to Cockpit Home
-    BackHandler(enabled = currentDest == AppDestination.LIBRARY || currentDest == AppDestination.SETTINGS) {
+    BackHandler(
+        enabled = (currentDest == AppDestination.LIBRARY ||
+            currentDest == AppDestination.SETTINGS ||
+            (currentDest == AppDestination.VIDEOS && localMediaState.activeVideo == null))
+    ) {
         viewModel.navigateTo(AppDestination.HOME)
     }
 
@@ -472,6 +503,54 @@ private fun ParkPlayRoot(
                                         onClearHistory = { viewModel.clearHistory(historyClearedMsg) },
                                         onShowSafetyNotice = { viewModel.showSafetyNoticeAgain() }
                                     )
+                                }
+                            }
+
+                            AppDestination.VIDEOS -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .zIndex(2f)
+                                        .background(ObsidianBase)
+                                ) {
+                                    val activeLocalVideo = localMediaState.activeVideo
+                                    if (activeLocalVideo != null) {
+                                        LocalVideoPlayerScreen(
+                                            video = activeLocalVideo,
+                                            touchRecoveryTick = touchRecoveryTick,
+                                            onSaveProgress = { posMs, durMs, subUri ->
+                                                localMediaViewModel.savePlaybackProgress(
+                                                    item = activeLocalVideo,
+                                                    positionMs = posMs,
+                                                    durationMs = durMs,
+                                                    externalSubtitleUri = subUri
+                                                )
+                                            },
+                                            onStartOver = {
+                                                localMediaViewModel.clearSavedPosition(activeLocalVideo)
+                                            },
+                                            onToastMessage = { viewModel.showToastMessage(it) },
+                                            onClose = { localMediaViewModel.closeActiveVideo() }
+                                        )
+                                    } else {
+                                        LocalVideosScreen(
+                                            state = localMediaState,
+                                            isWideLayout = useNavRail,
+                                            onCheckPermissionAndScan = {
+                                                localMediaViewModel.refreshPermissionAndScan(context)
+                                            },
+                                            onPermissionResult = { granted ->
+                                                localMediaViewModel.onPermissionResult(context, granted)
+                                            },
+                                            onRefreshScan = {
+                                                localMediaViewModel.scanVideos(context)
+                                            },
+                                            onSelectFolder = { localMediaViewModel.selectFolder(it) },
+                                            onSearchQueryChange = { localMediaViewModel.updateSearchQuery(it) },
+                                            onOpenVideo = { localMediaViewModel.openVideo(context, it) },
+                                            onOpenDocumentUri = { localMediaViewModel.openPickedDocument(context, it) }
+                                        )
+                                    }
                                 }
                             }
 

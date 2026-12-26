@@ -75,6 +75,7 @@ data class BrowserUiState(
 enum class AppDestination(val route: String) {
     HOME("home"),
     BROWSER("browser"),
+    VIDEOS("videos"),
     LIBRARY("library"),
     SETTINGS("settings")
 }

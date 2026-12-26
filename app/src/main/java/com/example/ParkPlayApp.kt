@@ -11,7 +11,11 @@ class AppContainer(application: Application) {
     }
 
     val repository: ParkPlayRepository by lazy {
-        ParkPlayRepository(database.bookmarkDao(), database.historyDao())
+        ParkPlayRepository(
+            database.bookmarkDao(),
+            database.historyDao(),
+            database.localVideoProgressDao()
+        )
     }
 
     val settingsRepository: SettingsRepository by lazy {

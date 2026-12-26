@@ -27,11 +27,13 @@ import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -83,6 +85,7 @@ private data class NavItemSpec(
 private val navItems = listOf(
     NavItemSpec(AppDestination.HOME, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
     NavItemSpec(AppDestination.BROWSER, R.string.nav_browser, Icons.Rounded.PlayCircle, Icons.Outlined.PlayCircle, "nav_browser"),
+    NavItemSpec(AppDestination.VIDEOS, R.string.nav_videos, Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, "nav_videos"),
     NavItemSpec(AppDestination.LIBRARY, R.string.nav_library, Icons.Rounded.Bookmarks, Icons.Outlined.Bookmarks, "nav_library"),
     NavItemSpec(AppDestination.SETTINGS, R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
 )

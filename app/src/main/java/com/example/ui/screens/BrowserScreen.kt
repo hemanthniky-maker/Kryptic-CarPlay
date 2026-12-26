@@ -275,7 +275,7 @@ fun BrowserScreen(
                     val reqUrl = request?.url?.toString()
                     if (!reqUrl.isNullOrBlank() && request.isForMainFrame.not() && AdBlocker.shouldBlock(reqUrl)) {
                         onAdBlocked()
-                        return AdBlocker.emptyResponse()
+                        return AdBlocker.emptyResponse(reqUrl)
                     }
                 }
                 return super.shouldInterceptRequest(view, request)

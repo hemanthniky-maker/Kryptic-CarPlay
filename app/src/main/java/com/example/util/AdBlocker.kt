@@ -58,8 +58,7 @@ object AdBlocker {
         "/ptracking",
         "/get_midroll_info",
         "/youtubei/v1/log_event",
-        "/pcs/activeview",
-        "/generate_204"
+        "/pcs/activeview"
     )
 
     fun shouldBlock(url: String): Boolean {
@@ -69,7 +68,7 @@ object AdBlocker {
         // Match exact host or parent domain suffix
         if (isHostBlocked(host)) return true
 
-        // YouTube-specific ad/tracking endpoints (never touch videoplayback or player API)
+        // YouTube-specific ad/tracking endpoints (never touch videoplayback, generate_204, or player API)
         if (host.contains("youtube.com") || host.contains("youtu.be") || host.contains("youtube-nocookie.com")) {
             val path = parsed.path?.lowercase(Locale.ROOT) ?: ""
             if (blockedYouTubePaths.any { path.startsWith(it) }) return true
@@ -105,21 +104,36 @@ object AdBlocker {
         return lower.contains("youtube.com") || lower.contains("youtu.be")
     }
 
-    fun emptyResponse(): WebResourceResponse {
-        return WebResourceResponse(
-            "text/plain",
-            "utf-8",
-            204,
-            "No Content",
-            emptyMap(),
-            ByteArrayInputStream(ByteArray(0))
-        )
+    fun emptyResponse(url: String = ""): WebResourceResponse {
+        val lower = url.lowercase(Locale.ROOT)
+        val isJsonEndpoint = lower.contains("/youtubei/") ||
+            lower.contains("get_midroll_info") ||
+            lower.contains("format=json")
+        return if (isJsonEndpoint) {
+            WebResourceResponse(
+                "application/json",
+                "utf-8",
+                200,
+                "OK",
+                mapOf("Cache-Control" to "no-store"),
+                ByteArrayInputStream("{}".toByteArray(Charsets.UTF_8))
+            )
+        } else {
+            WebResourceResponse(
+                "text/javascript",
+                "utf-8",
+                200,
+                "OK",
+                mapOf("Cache-Control" to "no-store"),
+                ByteArrayInputStream(ByteArray(0))
+            )
+        }
     }
 
     /**
-     * Injects cosmetic ad-hiding CSS on all sites, plus a lightweight MutationObserver
-     * on YouTube that auto-skips, mutes, and fast-forwards video ads while restoring
-     * normal speed and audio immediately when the real video resumes.
+     * Injects cosmetic ad-hiding CSS on all sites, strips YouTube pre-roll/mid-roll ad payloads
+     * directly from JSON responses (preventing 5-6s ad-load waits), and runs a lightweight debounced
+     * fallback skip/fast-forward handler for any remaining server-side ad slots.
      */
     fun buildCosmeticAndSkipScript(): String {
         return """
@@ -146,6 +160,8 @@ object AdBlocker {
                         'ytm-statement-banner-renderer,',
                         'ytm-mealbar-promo-renderer,',
                         'ytd-mealbar-promo-renderer,',
+                        'ytd-enforcement-message-view-model,',
+                        'tp-yt-iron-overlay-backdrop,',
                         '.ytp-ad-overlay-container,',
                         '.ytp-ad-image-overlay,',
                         '.ytp-ad-text-overlay,',
@@ -172,47 +188,88 @@ object AdBlocker {
                 if (window.__parkPlayShieldActive) return 'ALREADY_ACTIVE';
                 window.__parkPlayShieldActive = true;
 
+                // 1) Strip YouTube ad arrays directly from parsed player JSON so videos start instantly
+                function stripAdKeys(obj) {
+                    if (!obj || typeof obj !== 'object') return obj;
+                    try {
+                        if ('adPlacements' in obj) obj.adPlacements = [];
+                        if ('playerAds' in obj) obj.playerAds = [];
+                        if ('adSlots' in obj) obj.adSlots = [];
+                        if ('adBreakHeartbeatParams' in obj) delete obj.adBreakHeartbeatParams;
+                        if (obj.playerResponse && typeof obj.playerResponse === 'object') {
+                            stripAdKeys(obj.playerResponse);
+                        }
+                        if (obj.videoDetails && obj.adParams) {
+                            delete obj.adParams;
+                        }
+                    } catch (e) {}
+                    return obj;
+                }
+
+                try {
+                    if (window.ytInitialPlayerResponse) {
+                        stripAdKeys(window.ytInitialPlayerResponse);
+                    }
+                    var origParse = JSON.parse;
+                    JSON.parse = function() {
+                        var res = origParse.apply(this, arguments);
+                        if (res && typeof res === 'object' && ('adPlacements' in res || 'playerAds' in res || 'adSlots' in res)) {
+                            stripAdKeys(res);
+                        }
+                        return res;
+                    };
+                    if (typeof Response !== 'undefined' && Response.prototype && Response.prototype.json) {
+                        var origJson = Response.prototype.json;
+                        Response.prototype.json = function() {
+                            return origJson.apply(this, arguments).then(function(data) {
+                                return stripAdKeys(data);
+                            });
+                        };
+                    }
+                } catch (e) {}
+
+                // 2) Lightweight debounced fallback skipper for any server-side ad slots
                 var savedMuted = null;
                 var savedRate = null;
+                var pending = false;
+
+                var skipSelectors = [
+                    '.ytp-skip-ad-button',
+                    '.ytp-ad-skip-button',
+                    '.ytp-ad-skip-button-modern',
+                    '.ytp-ad-skip-button-slot button',
+                    '.ytp-ad-skip-button-text',
+                    'button.ytp-skip-ad-button',
+                    '[id^="skip-button"] button',
+                    'button[aria-label*="Skip ad" i]',
+                    'button[aria-label*="Skip" i].ytp-button'
+                ].join(',');
 
                 function handleYouTubeAds() {
+                    pending = false;
                     try {
-                        // Click any visible skip button immediately
-                        var skipSelectors = [
-                            '.ytp-skip-ad-button',
-                            '.ytp-ad-skip-button',
-                            '.ytp-ad-skip-button-modern',
-                            '.ytp-ad-skip-button-text',
-                            'button.ytp-skip-ad-button',
-                            '[id^="skip-button"] button'
-                        ];
-                        for (var i = 0; i < skipSelectors.length; i++) {
-                            var btn = document.querySelector(skipSelectors[i]);
-                            if (btn && btn.offsetParent !== null) {
-                                btn.click();
-                            }
+                        var player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+                        var adShowing = !!(player && (
+                            player.classList.contains('ad-showing') ||
+                            player.classList.contains('ad-interrupting')
+                        ));
+                        var skipBtn = document.querySelector(skipSelectors);
+                        if (skipBtn && skipBtn.offsetParent !== null) {
+                            skipBtn.click();
                         }
 
-                        // Dismiss overlay close buttons
                         var closeBtn = document.querySelector('.ytp-ad-overlay-close-button');
                         if (closeBtn) closeBtn.click();
 
-                        // Detect active video ad slot
-                        var player = document.querySelector('#movie_player, .html5-video-player');
-                        var adShowing = player && (
-                            player.classList.contains('ad-showing') ||
-                            player.classList.contains('ad-interrupting')
-                        );
-                        var video = document.querySelector('video');
-
+                        var video = player ? player.querySelector('video') : document.querySelector('video');
                         if (adShowing && video) {
                             if (savedMuted === null) savedMuted = video.muted;
-                            if (savedRate === null) savedRate = video.playbackRate || 1;
+                            if (savedRate === null) savedRate = (video.playbackRate && video.playbackRate < 4) ? video.playbackRate : 1;
                             video.muted = true;
                             try {
                                 video.playbackRate = 16;
-                                if (isFinite(video.duration) && video.duration > 0.5) {
-                                    video.currentTime = Math.max(0, video.duration - 0.1);
+                                if (video.readyState >= 1 && isFinite(video.duration) && video.duration > 0.5 && video.duration < 600) {
+                                    video.currentTime = Math.max(0, video.duration - 0.05);
                                 }
                             } catch (e) {}
                         } else if (!adShowing && video && (savedMuted !== null || savedRate !== null)) {
@@ -225,17 +282,31 @@ object AdBlocker {
                                 savedRate = null;
                             }
                         }
-
-                        // Auto-remove empty ad slot placeholders
-                        var slots = document.querySelectorAll('ytd-ad-slot-renderer, ytm-promoted-video-renderer, ytm-promoted-sparkles-web-renderer');
-                        slots.forEach(function(el) { el.remove(); });
                     } catch (err) {}
                 }
 
-                // Periodic light check + MutationObserver for instant skip
-                setInterval(handleYouTubeAds, 450);
-                var observer = new MutationObserver(handleYouTubeAds);
-                observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+                function scheduleCheck() {
+                    if (pending) return;
+                    pending = true;
+                    setTimeout(handleYouTubeAds, 120);
+                }
+
+                // Target #movie_player once mounted instead of thrashing document.documentElement on every class tick
+                var playerObserver = null;
+                function attachPlayerObserver() {
+                    var player = document.getElementById('movie_player');
+                    if (player && !playerObserver) {
+                        playerObserver = new MutationObserver(scheduleCheck);
+                        playerObserver.observe(player, { attributes: true, attributeFilter: ['class'], childList: true });
+                        scheduleCheck();
+                    }
+                }
+
+                setInterval(function() {
+                    attachPlayerObserver();
+                    handleYouTubeAds();
+                }, 400);
+                attachPlayerObserver();
                 handleYouTubeAds();
                 return 'SHIELD_ACTIVE';
             })();

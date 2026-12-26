@@ -4,10 +4,12 @@ import kotlinx.coroutines.flow.Flow
 
 class ParkPlayRepository(
     private val bookmarkDao: BookmarkDao,
-    private val historyDao: HistoryDao
+    private val historyDao: HistoryDao,
+    private val localVideoProgressDao: LocalVideoProgressDao
 ) {
     val bookmarks: Flow<List<BookmarkEntity>> = bookmarkDao.getAllBookmarks()
     val history: Flow<List<HistoryEntity>> = historyDao.getRecentHistory()
+    val localVideoProgress: Flow<List<LocalVideoProgressEntity>> = localVideoProgressDao.observeAll()
 
     suspend fun seedDefaultsIfEmpty() {
         if (bookmarkDao.getCount() == 0) {
@@ -43,4 +45,13 @@ class ParkPlayRepository(
     suspend fun deleteHistoryById(id: Int) = historyDao.deleteById(id)
 
     suspend fun clearHistory() = historyDao.clearAll()
+
+    suspend fun getLocalVideoProgress(uri: String): LocalVideoProgressEntity? =
+        localVideoProgressDao.getByUri(uri)
+
+    suspend fun saveLocalVideoProgress(progress: LocalVideoProgressEntity) =
+        localVideoProgressDao.upsert(progress)
+
+    suspend fun deleteLocalVideoProgress(uri: String) =
+        localVideoProgressDao.deleteByUri(uri)
 }

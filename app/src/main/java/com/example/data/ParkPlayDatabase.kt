@@ -4,15 +4,18 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [BookmarkEntity::class, HistoryEntity::class],
-    version = 1,
+    entities = [BookmarkEntity::class, HistoryEntity::class, LocalVideoProgressEntity::class],
+    version = 2,
     exportSchema = false
 )
 abstract class ParkPlayDatabase : RoomDatabase() {
     abstract fun bookmarkDao(): BookmarkDao
     abstract fun historyDao(): HistoryDao
+    abstract fun localVideoProgressDao(): LocalVideoProgressDao
 
     companion object {
         @Volatile
@@ -69,13 +72,33 @@ abstract class ParkPlayDatabase : RoomDatabase() {
             )
         )
 
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_video_progress` (
+                        `uri` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `positionMs` INTEGER NOT NULL,
+                        `durationMs` INTEGER NOT NULL,
+                        `lastPlayedAt` INTEGER NOT NULL,
+                        `externalSubtitleUri` TEXT,
+                        PRIMARY KEY(`uri`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): ParkPlayDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
                     context.applicationContext,
                     ParkPlayDatabase::class.java,
                     "parkplay_database"
-                ).build()
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
                 INSTANCE = instance
                 instance
             }

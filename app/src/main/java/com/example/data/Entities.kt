@@ -35,6 +35,16 @@ data class HistoryEntity(
     val visitedAt: Long = System.currentTimeMillis()
 )
 
+@Entity(tableName = "local_video_progress")
+data class LocalVideoProgressEntity(
+    @PrimaryKey val uri: String,
+    val title: String,
+    val positionMs: Long,
+    val durationMs: Long,
+    val lastPlayedAt: Long = System.currentTimeMillis(),
+    val externalSubtitleUri: String? = null
+)
+
 data class AppSettings(
     val keepScreenOn: Boolean = true,
     val autoLandscapeFullscreen: Boolean = true,
