@@ -1,0 +1,116 @@
+<resources>
+    <string name="app_name">ParkPlay</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Cockpit</string>
+    <string name="nav_browser">Player</string>
+    <string name="nav_library">Library</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Safety Gate -->
+    <string name="parked_badge">Parked</string>
+    <string name="safety_title">Parked only</string>
+    <string name="safety_body">Use ParkPlay only when safely parked with the handbrake engaged.</string>
+    <string name="safety_confirm">I\'m parked</string>
+
+    <!-- Home / Cockpit -->
+    <string name="hero_kicker">Media Browser</string>
+    <string name="hero_title">Watch while parked</string>
+    <string name="hero_subtitle">Full-screen YouTube &amp; web video.</string>
+    <string name="search_placeholder">Search or enter URL</string>
+    <string name="resume_last">Resume</string>
+    <string name="open_youtube">YouTube</string>
+    <string name="quick_launch_title">Quick launch</string>
+    <string name="recent_title">Recent</string>
+    <string name="view_all">All</string>
+    <string name="no_recent_title">No recent videos</string>
+    <string name="no_recent_subtitle">Tap YouTube above to start watching.</string>
+
+    <!-- Browser -->
+    <string name="browser_url_hint">Search or type URL</string>
+    <string name="browser_back">Back</string>
+    <string name="browser_forward">Forward</string>
+    <string name="browser_reload">Reload</string>
+    <string name="browser_stop">Stop</string>
+    <string name="browser_home">Cockpit Home</string>
+    <string name="browser_bookmark">Bookmark page</string>
+    <string name="browser_bookmarked">Remove bookmark</string>
+    <string name="browser_desktop_on">Desktop</string>
+    <string name="browser_mobile_on">Mobile</string>
+    <string name="browser_fullscreen_video">Expand video</string>
+    <string name="browser_exit_fullscreen">Exit fullscreen</string>
+    <string name="browser_aspect_fit">Fit</string>
+    <string name="browser_aspect_fill">Fill</string>
+    <string name="browser_hide_controls">Hide bar</string>
+    <string name="browser_show_controls">Controls</string>
+    <string name="browser_blocked_redirect">Blocked external app redirect to keep playback here</string>
+    <string name="browser_error_title">Unable to load page</string>
+    <string name="browser_error_retry">Retry</string>
+    <string name="browser_rotate_landscape">Landscape</string>
+    <string name="browser_rotate_portrait">Rotate</string>
+
+    <!-- Library -->
+    <string name="library_title">Library</string>
+    <string name="tab_bookmarks">Bookmarks</string>
+    <string name="tab_history">History</string>
+    <string name="library_search_hint">Filter bookmarks or history</string>
+    <string name="add_bookmark">Add Bookmark</string>
+    <string name="edit_bookmark">Edit Bookmark</string>
+    <string name="bookmark_title_label">Title</string>
+    <string name="bookmark_url_label">URL</string>
+    <string name="bookmark_category_label">Category</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="clear_history">Clear History</string>
+    <string name="clear_history_confirm_title">Clear watch history?</string>
+    <string name="clear_history_confirm_body">All saved browsing history entries will be removed from this device.</string>
+    <string name="clear">Clear</string>
+    <string name="empty_bookmarks_title">No matching bookmarks</string>
+    <string name="empty_bookmarks_body">Tap + to add your favorite YouTube channel or video site.</string>
+    <string name="empty_history_title">Watch history is empty</string>
+    <string name="empty_history_body">Pages and videos you visit in ParkPlay will appear here for quick replay.</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_section_playback">Playback &amp; Display</string>
+    <string name="setting_keep_screen_on">Keep screen awake</string>
+    <string name="setting_keep_screen_on_desc">Prevent dimming during parked video playback</string>
+    <string name="setting_auto_landscape">Auto-landscape fullscreen</string>
+    <string name="setting_auto_landscape_desc">Rotate to widescreen when video enters fullscreen</string>
+    <string name="setting_desktop_mode">Desktop site by default</string>
+    <string name="setting_desktop_mode_desc">Request full desktop controls &amp; HD web player</string>
+    <string name="setting_block_redirects">Keep links inside ParkPlay</string>
+    <string name="setting_block_redirects_desc">Stop YouTube from jumping to external apps or ads</string>
+    <string name="setting_auto_hide_bar">Auto-collapse player bar</string>
+    <string name="setting_auto_hide_bar_desc">Maximize screen area while watching videos</string>
+    <string name="setting_ad_shield">Ad &amp; tracker shield</string>
+    <string name="browser_shield_on">Shield</string>
+    <string name="browser_shield_off">Shield off</string>
+    <string name="browser_shield_enabled_msg">Ad shield enabled — reloading page</string>
+    <string name="browser_shield_disabled_msg">Ad shield paused — reloading page</string>
+    <string name="setting_search_engine">Default search engine</string>
+
+    <string name="settings_section_storage">Privacy &amp; Data</string>
+    <string name="setting_clear_cache">Clear browser cache</string>
+    <string name="setting_clear_cache_desc">Free cached web pages &amp; thumbnails</string>
+    <string name="setting_clear_cookies">Sign out &amp; clear cookies</string>
+    <string name="setting_clear_cookies_desc">Remove YouTube logins &amp; site cookies</string>
+    <string name="setting_clear_history_desc">Delete saved browsing history</string>
+    <string name="setting_show_safety">Review parked safety notice</string>
+    <string name="setting_show_safety_desc">Show the parked-only confirmation dialog again</string>
+    <string name="cache_cleared">Browser cache cleared</string>
+    <string name="cookies_cleared">Cookies and logins cleared</string>
+    <string name="history_cleared">Watch history cleared</string>
+
+    <!-- Car Setup Guide -->
+    <string name="guide_title">Android Auto Setup Guide</string>
+    <string name="guide_subtitle">Tata Altroz Creative AMT • Adaptive 800×480 &amp; Widescreen</string>
+    <string name="guide_note">ParkPlay declares official CAR_LAUNCHER support for Android Auto parked mode (Android 15+). Note: Standard retail Android Auto only auto-lists Play Store Games, and blocks sideloaded video/browser apps unless allowed by Developer Mode or a car AI box.</string>
+    <string name="guide_step_1_title">1. Enable Android Auto Developer Mode</string>
+    <string name="guide_step_1_body">Open Android Auto settings on your phone, tap Version 10 times to unlock Developer Settings, then turn on Unknown Sources and test with Desktop Head Unit (DHU) or your car USB.</string>
+    <string name="guide_step_2_title">2. Android 15+ Parked Launcher</string>
+    <string name="guide_step_2_body">On supported Android 15+ setups, ParkPlay adapts cleanly to 800×480 and wide 10.25\" screens with full-screen playback while parked and auto-exits when moving.</string>
+    <string name="guide_step_3_title">3. Reliable Altroz Fallback (AI Box / Mirror)</string>
+    <string name="guide_step_3_body">If your Android Auto build filters out sideloaded browsers, connect a wireless Android AI Box (e.g., Carlinkit / Ottocast) to the Altroz USB port and run ParkPlay directly on the screen.</string>
+</resources>

@@ -1,0 +1,347 @@
+package com.example.ui.components
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.R
+import com.example.ui.state.AppDestination
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.AmberParked
+import com.example.ui.theme.ConsoleSurface
+import com.example.ui.theme.ConsoleSurfaceHigh
+import com.example.ui.theme.ObsidianBase
+import com.example.ui.theme.TealContainer
+import com.example.ui.theme.TealPrimary
+import com.example.ui.theme.expressiveSpring
+
+private data class NavItemSpec(
+    val destination: AppDestination,
+    val labelRes: Int,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val navItems = listOf(
+    NavItemSpec(AppDestination.HOME, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
+    NavItemSpec(AppDestination.BROWSER, R.string.nav_browser, Icons.Rounded.PlayCircle, Icons.Outlined.PlayCircle, "nav_browser"),
+    NavItemSpec(AppDestination.LIBRARY, R.string.nav_library, Icons.Rounded.Bookmarks, Icons.Outlined.Bookmarks, "nav_library"),
+    NavItemSpec(AppDestination.SETTINGS, R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
+)
+
+/**
+ * Floating minimal Material 3 Expressive pill dock navigation bar for compact screens.
+ */
+@Composable
+fun ParkPlayBottomBar(
+    current: AppDestination,
+    onSelect: (AppDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+    ) {
+        Surface(
+            color = ConsoleSurfaceHigh,
+            tonalElevation = 6.dp,
+            shadowElevation = 10.dp,
+            shape = CircleShape,
+            modifier = Modifier.height(64.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 8.dp)
+            ) {
+                navItems.forEach { item ->
+                    val selected = current == item.destination
+                    val containerColor by animateColorAsState(
+                        targetValue = if (selected) TealContainer else Color.Transparent,
+                        animationSpec = expressiveSpring(),
+                        label = "nav_pill_bg"
+                    )
+                    val contentColor by animateColorAsState(
+                        targetValue = if (selected) TealPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        animationSpec = expressiveSpring(),
+                        label = "nav_pill_fg"
+                    )
+                    val pillPadding by animateDpAsState(
+                        targetValue = if (selected) 18.dp else 14.dp,
+                        animationSpec = expressiveSpring(),
+                        label = "nav_pill_pad"
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(containerColor)
+                            .clickable { onSelect(item.destination) }
+                            .padding(horizontal = pillPadding)
+                            .testTag(item.testTag)
+                    ) {
+                        Icon(
+                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                            contentDescription = stringResource(item.labelRes),
+                            tint = contentColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        if (selected) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(item.labelRes),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = contentColor,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Minimal borderless tonal NavigationRail for landscape & Android Auto displays (800x480+).
+ */
+@Composable
+fun ParkPlayNavRail(
+    current: AppDestination,
+    onSelect: (AppDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    NavigationRail(
+        containerColor = ConsoleSurface,
+        modifier = modifier
+            .fillMaxHeight()
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars),
+        header = {
+            Spacer(modifier = Modifier.height(8.dp))
+            ParkPlayBrandIcon(size = 36.dp)
+        }
+    ) {
+        Spacer(modifier = Modifier.weight(1f))
+        navItems.forEach { item ->
+            val selected = current == item.destination
+            NavigationRailItem(
+                selected = selected,
+                onClick = { onSelect(item.destination) },
+                alwaysShowLabel = false,
+                modifier = Modifier
+                    .padding(vertical = 2.dp)
+                    .testTag(item.testTag),
+                icon = {
+                    Icon(
+                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                        contentDescription = stringResource(item.labelRes)
+                    )
+                },
+                label = {
+                    Text(
+                        text = stringResource(item.labelRes),
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1
+                    )
+                },
+                colors = NavigationRailItemDefaults.colors(
+                    selectedIconColor = TealPrimary,
+                    selectedTextColor = TealPrimary,
+                    indicatorColor = TealContainer,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            )
+        }
+        Spacer(modifier = Modifier.weight(1f))
+        Box(
+            modifier = Modifier
+                .padding(bottom = 10.dp)
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(AmberParked)
+        )
+    }
+}
+
+@Composable
+fun ParkPlayBrandIcon(
+    size: Dp = 36.dp,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(size * 0.34f))
+            .background(TealContainer)
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.PlayArrow,
+            contentDescription = stringResource(R.string.app_name),
+            tint = TealPrimary,
+            modifier = Modifier.size(size * 0.58f)
+        )
+    }
+}
+
+@Composable
+fun ParkedBadgePill(modifier: Modifier = Modifier) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier
+            .clip(CircleShape)
+            .background(AmberContainer)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(AmberParked)
+        )
+        Text(
+            text = stringResource(R.string.parked_badge),
+            style = MaterialTheme.typography.labelMedium,
+            color = AmberParked,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+fun ParkedSafetyDialog(
+    onConfirm: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = { },
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(32.dp),
+            color = ConsoleSurfaceHigh,
+            tonalElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(horizontal = 28.dp, vertical = 30.dp)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(AmberContainer)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DirectionsCar,
+                        contentDescription = null,
+                        tint = AmberParked,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(18.dp))
+
+                Text(
+                    text = stringResource(R.string.safety_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = stringResource(R.string.safety_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(26.dp))
+
+                Button(
+                    onClick = onConfirm,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TealPrimary,
+                        contentColor = ObsidianBase
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("safety_confirm_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.safety_confirm),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}

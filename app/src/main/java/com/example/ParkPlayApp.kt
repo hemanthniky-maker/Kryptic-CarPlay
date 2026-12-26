@@ -1,0 +1,30 @@
+package com.example
+
+import android.app.Application
+import com.example.data.ParkPlayDatabase
+import com.example.data.ParkPlayRepository
+import com.example.data.SettingsRepository
+
+class AppContainer(application: Application) {
+    private val database: ParkPlayDatabase by lazy {
+        ParkPlayDatabase.getInstance(application)
+    }
+
+    val repository: ParkPlayRepository by lazy {
+        ParkPlayRepository(database.bookmarkDao(), database.historyDao())
+    }
+
+    val settingsRepository: SettingsRepository by lazy {
+        SettingsRepository(application)
+    }
+}
+
+class ParkPlayApp : Application() {
+    lateinit var container: AppContainer
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        container = AppContainer(this)
+    }
+}

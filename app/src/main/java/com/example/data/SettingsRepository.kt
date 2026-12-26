@@ -1,0 +1,93 @@
+package com.example.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import java.io.IOException
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "parkplay_settings")
+
+class SettingsRepository(private val context: Context) {
+
+    private object Keys {
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val AUTO_LANDSCAPE_FULLSCREEN = booleanPreferencesKey("auto_landscape_fullscreen")
+        val DESKTOP_MODE_DEFAULT = booleanPreferencesKey("desktop_mode_default")
+        val BLOCK_EXTERNAL_REDIRECTS = booleanPreferencesKey("block_external_redirects")
+        val AUTO_HIDE_TOOLBAR = booleanPreferencesKey("auto_hide_toolbar")
+        val AD_BLOCKER_ENABLED = booleanPreferencesKey("ad_blocker_enabled")
+        val SEARCH_ENGINE = stringPreferencesKey("search_engine")
+        val SAFETY_ACKNOWLEDGED = booleanPreferencesKey("safety_acknowledged")
+        val LAST_URL = stringPreferencesKey("last_url")
+    }
+
+    val settings: Flow<AppSettings> = context.dataStore.data
+        .catch { exception ->
+            if (exception is IOException) {
+                emit(emptyPreferences())
+            } else {
+                throw exception
+            }
+        }
+        .map { prefs ->
+            val engineName = prefs[Keys.SEARCH_ENGINE] ?: SearchEngine.YOUTUBE.name
+            val engine = SearchEngine.entries.firstOrNull { it.name == engineName } ?: SearchEngine.YOUTUBE
+            AppSettings(
+                keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
+                autoLandscapeFullscreen = prefs[Keys.AUTO_LANDSCAPE_FULLSCREEN] ?: true,
+                desktopModeDefault = prefs[Keys.DESKTOP_MODE_DEFAULT] ?: false,
+                blockExternalRedirects = prefs[Keys.BLOCK_EXTERNAL_REDIRECTS] ?: true,
+                autoHideToolbar = prefs[Keys.AUTO_HIDE_TOOLBAR] ?: true,
+                adBlockerEnabled = prefs[Keys.AD_BLOCKER_ENABLED] ?: true,
+                searchEngine = engine,
+                safetyAcknowledged = prefs[Keys.SAFETY_ACKNOWLEDGED] ?: false,
+                lastUrl = prefs[Keys.LAST_URL] ?: ""
+            )
+        }
+
+    suspend fun setKeepScreenOn(value: Boolean) {
+        context.dataStore.edit { it[Keys.KEEP_SCREEN_ON] = value }
+    }
+
+    suspend fun setAutoLandscapeFullscreen(value: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_LANDSCAPE_FULLSCREEN] = value }
+    }
+
+    suspend fun setDesktopModeDefault(value: Boolean) {
+        context.dataStore.edit { it[Keys.DESKTOP_MODE_DEFAULT] = value }
+    }
+
+    suspend fun setBlockExternalRedirects(value: Boolean) {
+        context.dataStore.edit { it[Keys.BLOCK_EXTERNAL_REDIRECTS] = value }
+    }
+
+    suspend fun setAutoHideToolbar(value: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_HIDE_TOOLBAR] = value }
+    }
+
+    suspend fun setAdBlockerEnabled(value: Boolean) {
+        context.dataStore.edit { it[Keys.AD_BLOCKER_ENABLED] = value }
+    }
+
+    suspend fun setSearchEngine(engine: SearchEngine) {
+        context.dataStore.edit { it[Keys.SEARCH_ENGINE] = engine.name }
+    }
+
+    suspend fun setSafetyAcknowledged(value: Boolean) {
+        context.dataStore.edit { it[Keys.SAFETY_ACKNOWLEDGED] = value }
+    }
+
+    suspend fun setLastUrl(url: String) {
+        if (url.isNotBlank() && url != "about:blank") {
+            context.dataStore.edit { it[Keys.LAST_URL] = url }
+        }
+    }
+}

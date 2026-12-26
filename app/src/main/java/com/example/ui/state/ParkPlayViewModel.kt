@@ -1,0 +1,402 @@
+package com.example.ui.state
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.AppSettings
+import com.example.data.BookmarkCategory
+import com.example.data.BookmarkEntity
+import com.example.data.HistoryEntity
+import com.example.data.ParkPlayRepository
+import com.example.data.SearchEngine
+import com.example.data.SettingsRepository
+import com.example.util.UrlUtils
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+sealed interface BrowserCommand {
+    data class LoadUrl(val url: String) : BrowserCommand
+    data object GoBack : BrowserCommand
+    data object GoForward : BrowserCommand
+    data object Reload : BrowserCommand
+    data object Stop : BrowserCommand
+    data class SetDesktopMode(val enabled: Boolean) : BrowserCommand
+    data class ToggleExpandVideo(val coverFill: Boolean) : BrowserCommand
+    data class SetVideoFillMode(val coverFill: Boolean) : BrowserCommand
+    data object ClearCache : BrowserCommand
+    data object ClearCookies : BrowserCommand
+}
+
+data class BrowserUiState(
+    val currentUrl: String = UrlUtils.YOUTUBE_MOBILE_URL,
+    val pageTitle: String = "YouTube",
+    val progress: Int = 0,
+    val isLoading: Boolean = false,
+    val canGoBack: Boolean = false,
+    val canGoForward: Boolean = false,
+    val isDesktopMode: Boolean = false,
+    val isNativeFullscreen: Boolean = false,
+    val isCinemaExpanded: Boolean = false,
+    val isVideoCoverFill: Boolean = false,
+    val isToolbarCollapsed: Boolean = false,
+    val blockedAdsCount: Int = 0,
+    val errorMessage: String? = null,
+    val hasStartedSession: Boolean = false
+)
+
+enum class AppDestination(val route: String) {
+    HOME("home"),
+    BROWSER("browser"),
+    LIBRARY("library"),
+    SETTINGS("settings")
+}
+
+class ParkPlayViewModel(
+    private val repository: ParkPlayRepository,
+    private val settingsRepository: SettingsRepository
+) : ViewModel() {
+
+    val bookmarks: StateFlow<List<BookmarkEntity>> = repository.bookmarks
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val history: StateFlow<List<HistoryEntity>> = repository.history
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val settings: StateFlow<AppSettings> = settingsRepository.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings())
+
+    private val _browserState = MutableStateFlow(BrowserUiState())
+    val browserState: StateFlow<BrowserUiState> = _browserState.asStateFlow()
+
+    private val _currentDestination = MutableStateFlow(AppDestination.HOME)
+    val currentDestination: StateFlow<AppDestination> = _currentDestination.asStateFlow()
+
+    private val _showSafetyDialog = MutableStateFlow(false)
+    val showSafetyDialog: StateFlow<Boolean> = _showSafetyDialog.asStateFlow()
+
+    private val _isLandscapeLocked = MutableStateFlow(false)
+    val isLandscapeLocked: StateFlow<Boolean> = _isLandscapeLocked.asStateFlow()
+
+    private val _browserCommands = MutableSharedFlow<BrowserCommand>(extraBufferCapacity = 16)
+    val browserCommands: SharedFlow<BrowserCommand> = _browserCommands.asSharedFlow()
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.seedDefaultsIfEmpty()
+            val currentSettings = settingsRepository.settings.first()
+            _browserState.update { state ->
+                val defaultUrl = if (currentSettings.desktopModeDefault) {
+                    UrlUtils.YOUTUBE_DESKTOP_URL
+                } else {
+                    UrlUtils.YOUTUBE_MOBILE_URL
+                }
+                state.copy(
+                    currentUrl = defaultUrl,
+                    isDesktopMode = currentSettings.desktopModeDefault
+                )
+            }
+            if (!currentSettings.safetyAcknowledged) {
+                _showSafetyDialog.value = true
+            }
+        }
+    }
+
+    fun navigateTo(destination: AppDestination) {
+        _currentDestination.value = destination
+    }
+
+    fun openUrlInBrowser(rawInput: String) {
+        val currentSettings = settings.value
+        val resolved = UrlUtils.resolveInput(rawInput, currentSettings.searchEngine)
+        val adapted = UrlUtils.adaptUrlForDesktopMode(resolved, _browserState.value.isDesktopMode)
+        _browserState.update {
+            it.copy(
+                currentUrl = adapted,
+                errorMessage = null,
+                isToolbarCollapsed = false,
+                isCinemaExpanded = false,
+                hasStartedSession = true
+            )
+        }
+        _currentDestination.value = AppDestination.BROWSER
+        _browserCommands.tryEmit(BrowserCommand.LoadUrl(adapted))
+    }
+
+    fun resumeLastOrLaunchYouTube() {
+        val last = settings.value.lastUrl
+        val target = if (last.isNotBlank()) last else UrlUtils.YOUTUBE_MOBILE_URL
+        openUrlInBrowser(target)
+    }
+
+    fun sendBrowserCommand(command: BrowserCommand) {
+        _browserCommands.tryEmit(command)
+    }
+
+    fun toggleDesktopMode() {
+        val nextDesktop = !_browserState.value.isDesktopMode
+        val adaptedUrl = UrlUtils.adaptUrlForDesktopMode(_browserState.value.currentUrl, nextDesktop)
+        _browserState.update {
+            it.copy(
+                isDesktopMode = nextDesktop,
+                currentUrl = adaptedUrl,
+                isCinemaExpanded = false,
+                errorMessage = null
+            )
+        }
+        _browserCommands.tryEmit(BrowserCommand.SetDesktopMode(nextDesktop))
+        _browserCommands.tryEmit(BrowserCommand.LoadUrl(adaptedUrl))
+    }
+
+    fun toggleExpandVideo() {
+        _browserCommands.tryEmit(BrowserCommand.ToggleExpandVideo(_browserState.value.isVideoCoverFill))
+    }
+
+    fun onCinemaModeResult(expanded: Boolean) {
+        _browserState.update {
+            it.copy(
+                isCinemaExpanded = expanded,
+                isToolbarCollapsed = if (expanded) true else it.isToolbarCollapsed
+            )
+        }
+        if (expanded && settings.value.autoLandscapeFullscreen) {
+            _isLandscapeLocked.value = true
+        } else if (!expanded && !_browserState.value.isNativeFullscreen) {
+            _isLandscapeLocked.value = false
+        }
+    }
+
+    fun toggleVideoFillMode() {
+        val nextCover = !_browserState.value.isVideoCoverFill
+        _browserState.update { it.copy(isVideoCoverFill = nextCover) }
+        _browserCommands.tryEmit(BrowserCommand.SetVideoFillMode(nextCover))
+    }
+
+    fun setToolbarCollapsed(collapsed: Boolean) {
+        _browserState.update { it.copy(isToolbarCollapsed = collapsed) }
+    }
+
+    fun toggleLandscapeLock() {
+        _isLandscapeLocked.update { !it }
+    }
+
+    fun onNativeFullscreenChanged(isFullscreen: Boolean) {
+        _browserState.update { it.copy(isNativeFullscreen = isFullscreen) }
+        if (isFullscreen && settings.value.autoLandscapeFullscreen) {
+            _isLandscapeLocked.value = true
+        } else if (!isFullscreen && !_browserState.value.isCinemaExpanded) {
+            _isLandscapeLocked.value = false
+        }
+    }
+
+    fun onPageStarted(url: String) {
+        _browserState.update {
+            it.copy(
+                currentUrl = url,
+                isLoading = true,
+                errorMessage = null,
+                hasStartedSession = true
+            )
+        }
+    }
+
+    fun onProgressChanged(progress: Int) {
+        _browserState.update { it.copy(progress = progress, isLoading = progress in 1..99) }
+    }
+
+    fun onNavigationStateChanged(canGoBack: Boolean, canGoForward: Boolean) {
+        _browserState.update { it.copy(canGoBack = canGoBack, canGoForward = canGoForward) }
+    }
+
+    fun onPageFinished(title: String, url: String, canGoBack: Boolean, canGoForward: Boolean) {
+        val cleanTitle = title.ifBlank { UrlUtils.extractHost(url) }
+        _browserState.update {
+            it.copy(
+                currentUrl = url,
+                pageTitle = cleanTitle,
+                isLoading = false,
+                progress = 100,
+                canGoBack = canGoBack,
+                canGoForward = canGoForward,
+                errorMessage = null
+            )
+        }
+        viewModelScope.launch {
+            settingsRepository.setLastUrl(url)
+            repository.recordHistory(cleanTitle, url)
+        }
+    }
+
+    fun onTitleReceived(title: String) {
+        if (title.isNotBlank()) {
+            _browserState.update { it.copy(pageTitle = title) }
+        }
+    }
+
+    fun onPageError(description: String?) {
+        _browserState.update {
+            it.copy(
+                isLoading = false,
+                errorMessage = description ?: "Could not connect to the page."
+            )
+        }
+    }
+
+    fun onRedirectBlocked(message: String) {
+        _messages.tryEmit(message)
+    }
+
+    fun showToastMessage(message: String) {
+        _messages.tryEmit(message)
+    }
+
+    fun isUrlBookmarked(url: String, list: List<BookmarkEntity>): Boolean {
+        val normalized = UrlUtils.normalizeForComparison(url)
+        return list.any { UrlUtils.normalizeForComparison(it.url) == normalized }
+    }
+
+    fun toggleBookmarkCurrentPage() {
+        val state = _browserState.value
+        val url = state.currentUrl
+        if (url.isBlank()) return
+        val normalized = UrlUtils.normalizeForComparison(url)
+        val existing = bookmarks.value.firstOrNull { UrlUtils.normalizeForComparison(it.url) == normalized }
+        viewModelScope.launch {
+            if (existing != null) {
+                repository.deleteBookmarkById(existing.id)
+                _messages.tryEmit("Removed from bookmarks")
+            } else {
+                val category = when {
+                    url.contains("music.", ignoreCase = true) -> BookmarkCategory.MUSIC.name
+                    url.contains("twitch", ignoreCase = true) -> BookmarkCategory.LIVE.name
+                    url.contains("ted.com", ignoreCase = true) -> BookmarkCategory.EDUCATION.name
+                    url.contains("youtube", ignoreCase = true) ||
+                        url.contains("vimeo", ignoreCase = true) ||
+                        url.contains("dailymotion", ignoreCase = true) ||
+                        url.contains("archive.org", ignoreCase = true) -> BookmarkCategory.VIDEO.name
+                    else -> BookmarkCategory.WEB.name
+                }
+                repository.saveBookmark(
+                    BookmarkEntity(
+                        title = state.pageTitle.ifBlank { UrlUtils.extractHost(url) }.take(40),
+                        url = url,
+                        category = category,
+                        isPinned = true
+                    )
+                )
+                _messages.tryEmit("Saved to bookmarks")
+            }
+        }
+    }
+
+    fun saveBookmark(id: Int, title: String, rawUrl: String, category: BookmarkCategory) {
+        val cleanUrl = UrlUtils.resolveInput(rawUrl, SearchEngine.GOOGLE)
+        val cleanTitle = title.trim().ifBlank { UrlUtils.extractHost(cleanUrl) }
+        viewModelScope.launch {
+            repository.saveBookmark(
+                BookmarkEntity(
+                    id = id,
+                    title = cleanTitle,
+                    url = cleanUrl,
+                    category = category.name,
+                    isPinned = true
+                )
+            )
+            _messages.tryEmit(if (id == 0) "Bookmark added" else "Bookmark updated")
+        }
+    }
+
+    fun deleteBookmark(id: Int) {
+        viewModelScope.launch {
+            repository.deleteBookmarkById(id)
+            _messages.tryEmit("Bookmark removed")
+        }
+    }
+
+    fun deleteHistoryItem(id: Int) {
+        viewModelScope.launch {
+            repository.deleteHistoryById(id)
+        }
+    }
+
+    fun clearHistory(confirmMessage: String) {
+        viewModelScope.launch {
+            repository.clearHistory()
+            _messages.tryEmit(confirmMessage)
+        }
+    }
+
+    fun acknowledgeSafetyDialog() {
+        _showSafetyDialog.value = false
+        viewModelScope.launch {
+            settingsRepository.setSafetyAcknowledged(true)
+        }
+    }
+
+    fun showSafetyNoticeAgain() {
+        _showSafetyDialog.value = true
+    }
+
+    fun updateKeepScreenOn(value: Boolean) = viewModelScope.launch {
+        settingsRepository.setKeepScreenOn(value)
+    }
+
+    fun updateAutoLandscape(value: Boolean) = viewModelScope.launch {
+        settingsRepository.setAutoLandscapeFullscreen(value)
+    }
+
+    fun updateDesktopModeDefault(value: Boolean) = viewModelScope.launch {
+        settingsRepository.setDesktopModeDefault(value)
+    }
+
+    fun updateBlockRedirects(value: Boolean) = viewModelScope.launch {
+        settingsRepository.setBlockExternalRedirects(value)
+    }
+
+    fun updateAutoHideToolbar(value: Boolean) = viewModelScope.launch {
+        settingsRepository.setAutoHideToolbar(value)
+    }
+
+    fun updateAdBlockerEnabled(value: Boolean) = viewModelScope.launch {
+        settingsRepository.setAdBlockerEnabled(value)
+        _browserCommands.tryEmit(BrowserCommand.Reload)
+    }
+
+    fun toggleAdBlocker(enabledMessage: String, disabledMessage: String) {
+        val nextEnabled = !settings.value.adBlockerEnabled
+        viewModelScope.launch {
+            settingsRepository.setAdBlockerEnabled(nextEnabled)
+            _messages.tryEmit(if (nextEnabled) enabledMessage else disabledMessage)
+            _browserCommands.tryEmit(BrowserCommand.Reload)
+        }
+    }
+
+    fun onAdRequestBlocked() {
+        _browserState.update { it.copy(blockedAdsCount = it.blockedAdsCount + 1) }
+    }
+
+    fun updateSearchEngine(engine: SearchEngine) = viewModelScope.launch {
+        settingsRepository.setSearchEngine(engine)
+    }
+
+    class Factory(
+        private val repository: ParkPlayRepository,
+        private val settingsRepository: SettingsRepository
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return ParkPlayViewModel(repository, settingsRepository) as T
+        }
+    }
+}

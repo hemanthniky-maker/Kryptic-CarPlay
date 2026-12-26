@@ -1,0 +1,944 @@
+package com.example.ui.screens
+
+import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.os.Message
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.WifiOff
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.example.R
+import com.example.data.AppSettings
+import com.example.data.BookmarkEntity
+import com.example.ui.state.BrowserCommand
+import com.example.ui.state.BrowserUiState
+import com.example.ui.theme.AmberParked
+import com.example.ui.theme.ConsoleBorder
+import com.example.ui.theme.ConsoleSurface
+import com.example.ui.theme.ConsoleSurfaceHigh
+import com.example.ui.theme.ObsidianBase
+import com.example.ui.theme.TealContainer
+import com.example.ui.theme.TealPrimary
+import com.example.util.AdBlocker
+import com.example.util.UrlUtils
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.SharedFlow
+import java.util.concurrent.atomic.AtomicBoolean
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun BrowserScreen(
+    isVisible: Boolean,
+    state: BrowserUiState,
+    settings: AppSettings,
+    bookmarks: List<BookmarkEntity>,
+    commands: SharedFlow<BrowserCommand>,
+    isLandscapeLocked: Boolean,
+    onNavigateHome: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onToggleDesktopMode: () -> Unit,
+    onToggleExpandVideo: () -> Unit,
+    onCinemaModeResult: (Boolean) -> Unit,
+    onToggleVideoFillMode: () -> Unit,
+    onSetToolbarCollapsed: (Boolean) -> Unit,
+    onToggleLandscape: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onNativeFullscreenChanged: (Boolean) -> Unit,
+    onPageStarted: (String) -> Unit,
+    onProgressChanged: (Int) -> Unit,
+    onNavigationStateChanged: (Boolean, Boolean) -> Unit,
+    onPageFinished: (String, String, Boolean, Boolean) -> Unit,
+    onTitleReceived: (String) -> Unit,
+    onPageError: (String?) -> Unit,
+    onRedirectBlocked: (String) -> Unit,
+    onAdBlocked: () -> Unit,
+    onToggleAdShield: () -> Unit,
+    onToastMessage: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val blockedMsg = stringResource(R.string.browser_blocked_redirect)
+    val cacheClearedMsg = stringResource(R.string.cache_cleared)
+    val cookiesClearedMsg = stringResource(R.string.cookies_cleared)
+
+    var urlBarText by remember { mutableStateOf(state.currentUrl) }
+    var isEditingUrl by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.currentUrl) {
+        if (!isEditingUrl) {
+            urlBarText = state.currentUrl
+        }
+    }
+
+    // Hold custom HTML5 fullscreen video view + callback
+    var customVideoView by remember { mutableStateOf<View?>(null) }
+    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+
+    // Retain single WebView instance across recompositions & tab switches
+    val webView = remember {
+        WebView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(android.graphics.Color.parseColor("#0A0D12"))
+            isFocusable = true
+            isFocusableInTouchMode = true
+
+            this.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                loadWithOverviewMode = true
+                useWideViewPort = true
+                builtInZoomControls = true
+                displayZoomControls = false
+                setSupportZoom(true)
+                javaScriptCanOpenWindowsAutomatically = false
+                setSupportMultipleWindows(true)
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                allowFileAccess = false
+                allowContentAccess = false
+                cacheMode = WebSettings.LOAD_DEFAULT
+                userAgentString = if (state.isDesktopMode) {
+                    UrlUtils.DESKTOP_USER_AGENT
+                } else {
+                    UrlUtils.MOBILE_USER_AGENT
+                }
+            }
+
+            val webViewRef = this
+            CookieManager.getInstance().apply {
+                setAcceptCookie(true)
+                setAcceptThirdPartyCookies(webViewRef, true)
+            }
+        }
+    }
+
+    // Keep latest settings accessible safely from WebViewClient threads
+    val latestBlockRedirects = remember { AtomicBoolean(settings.blockExternalRedirects) }
+    val latestAdShieldEnabled = remember { AtomicBoolean(settings.adBlockerEnabled) }
+    latestBlockRedirects.set(settings.blockExternalRedirects)
+    latestAdShieldEnabled.set(settings.adBlockerEnabled)
+
+    // Configure WebView clients
+    DisposableEffect(webView) {
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                if (latestAdShieldEnabled.get()) {
+                    val reqUrl = request?.url?.toString()
+                    if (!reqUrl.isNullOrBlank() && request.isForMainFrame.not() && AdBlocker.shouldBlock(reqUrl)) {
+                        onAdBlocked()
+                        return AdBlocker.emptyResponse()
+                    }
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val url = request?.url?.toString() ?: return false
+                if (UrlUtils.isExternalAppRedirect(url)) {
+                    if (latestBlockRedirects.get()) {
+                        onRedirectBlocked(blockedMsg)
+                    }
+                    return true
+                }
+                return false
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (!url.isNullOrBlank()) {
+                    onPageStarted(url)
+                }
+                if (latestAdShieldEnabled.get()) {
+                    view?.evaluateJavascript(AdBlocker.buildCosmeticAndSkipScript(), null)
+                }
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (view != null && !url.isNullOrBlank()) {
+                    if (latestAdShieldEnabled.get()) {
+                        view.evaluateJavascript(AdBlocker.buildCosmeticAndSkipScript(), null)
+                    } else {
+                        view.evaluateJavascript(AdBlocker.buildRemoveShieldCssScript(), null)
+                    }
+                    onPageFinished(
+                        view.title ?: "",
+                        url,
+                        view.canGoBack(),
+                        view.canGoForward()
+                    )
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                super.onReceivedError(view, request, error)
+                if (request?.isForMainFrame == true) {
+                    onPageError(error?.description?.toString())
+                }
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                onProgressChanged(newProgress)
+                if (view != null) {
+                    onNavigationStateChanged(view.canGoBack(), view.canGoForward())
+                }
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                if (!title.isNullOrBlank()) {
+                    onTitleReceived(title)
+                }
+            }
+
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                // Keep navigation inside single browser tab (blocks popups and opens intentional _blank links inline)
+                if (!isUserGesture) return false
+                val hitResult = view?.hitTestResult
+                val targetUrl = hitResult?.extra
+                if (!targetUrl.isNullOrBlank() && UrlUtils.isAllowedWebScheme(targetUrl)) {
+                    view.loadUrl(targetUrl)
+                }
+                return false
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (customVideoView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customVideoView = view
+                customViewCallback = callback
+                onNativeFullscreenChanged(true)
+            }
+
+            override fun onHideCustomView() {
+                customVideoView = null
+                customViewCallback?.onCustomViewHidden()
+                customViewCallback = null
+                onNativeFullscreenChanged(false)
+            }
+        }
+
+        // Load initial URL once
+        if (webView.url == null) {
+            webView.loadUrl(state.currentUrl)
+        }
+
+        onDispose {
+            // Do NOT destroy WebView on minor recomposition; clean up only when truly leaving composition
+            customViewCallback?.onCustomViewHidden()
+            customVideoView = null
+            webView.stopLoading()
+            webView.destroy()
+        }
+    }
+
+    // Listen to ViewModel browser commands
+    LaunchedEffect(webView, commands) {
+        commands.collect { command ->
+            when (command) {
+                is BrowserCommand.LoadUrl -> {
+                    webView.loadUrl(command.url)
+                }
+                BrowserCommand.GoBack -> if (webView.canGoBack()) webView.goBack()
+                BrowserCommand.GoForward -> if (webView.canGoForward()) webView.goForward()
+                BrowserCommand.Reload -> webView.reload()
+                BrowserCommand.Stop -> webView.stopLoading()
+                is BrowserCommand.SetDesktopMode -> {
+                    webView.settings.userAgentString = if (command.enabled) {
+                        UrlUtils.DESKTOP_USER_AGENT
+                    } else {
+                        UrlUtils.MOBILE_USER_AGENT
+                    }
+                }
+                is BrowserCommand.ToggleExpandVideo -> {
+                    val script = UrlUtils.buildExpandVideoScript(command.coverFill)
+                    webView.evaluateJavascript(script) { result ->
+                        when {
+                            result?.contains("EXPANDED") == true -> onCinemaModeResult(true)
+                            result?.contains("EXITED") == true -> onCinemaModeResult(false)
+                            result?.contains("CLICKED_FS") == true -> onCinemaModeResult(false)
+                            result?.contains("NO_VIDEO") == true -> {
+                                onToastMessage("Start playing a video first to expand it fullscreen")
+                            }
+                        }
+                    }
+                }
+                is BrowserCommand.SetVideoFillMode -> {
+                    webView.evaluateJavascript(UrlUtils.buildUpdateFitScript(command.coverFill), null)
+                }
+                BrowserCommand.ClearCache -> {
+                    webView.clearCache(true)
+                    onToastMessage(cacheClearedMsg)
+                }
+                BrowserCommand.ClearCookies -> {
+                    CookieManager.getInstance().removeAllCookies(null)
+                    CookieManager.getInstance().flush()
+                    webView.clearCache(true)
+                    onToastMessage(cookiesClearedMsg)
+                }
+            }
+        }
+    }
+
+    // Optional auto-collapse toolbar while watching a page without editing URL
+    LaunchedEffect(isVisible, settings.autoHideToolbar, state.isLoading, isEditingUrl, state.isCinemaExpanded) {
+        if (isVisible && settings.autoHideToolbar && !state.isLoading && !isEditingUrl && state.hasStartedSession && !state.isNativeFullscreen && state.isCinemaExpanded) {
+            delay(1500)
+            onSetToolbarCollapsed(true)
+        }
+    }
+
+    // Handle Android Back cleanly only when Browser tab is visible
+    BackHandler(enabled = isVisible) {
+        when {
+            customVideoView != null -> {
+                val cb = customViewCallback
+                customVideoView = null
+                customViewCallback = null
+                cb?.onCustomViewHidden()
+                onNativeFullscreenChanged(false)
+            }
+            state.isCinemaExpanded -> {
+                onToggleExpandVideo()
+            }
+            webView.canGoBack() -> {
+                webView.goBack()
+            }
+            else -> {
+                onNavigateHome()
+            }
+        }
+    }
+
+    val isBookmarked = remember(state.currentUrl, bookmarks) {
+        val norm = UrlUtils.normalizeForComparison(state.currentUrl)
+        bookmarks.any { UrlUtils.normalizeForComparison(it.url) == norm }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianBase)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Auto-collapsible Automotive Browser Control Bar
+            AnimatedVisibility(
+                visible = !state.isNativeFullscreen && !state.isToolbarCollapsed,
+                enter = slideInVertically { -it } + fadeIn(),
+                exit = slideOutVertically { -it } + fadeOut()
+            ) {
+                BrowserTopControls(
+                    urlText = urlBarText,
+                    canGoBack = state.canGoBack,
+                    canGoForward = state.canGoForward,
+                    isLoading = state.isLoading,
+                    isDesktopMode = state.isDesktopMode,
+                    isBookmarked = isBookmarked,
+                    isCinemaExpanded = state.isCinemaExpanded,
+                    isVideoCoverFill = state.isVideoCoverFill,
+                    isLandscapeLocked = isLandscapeLocked,
+                    isAdShieldEnabled = settings.adBlockerEnabled,
+                    blockedAdsCount = state.blockedAdsCount,
+                    onUrlChange = {
+                        isEditingUrl = true
+                        urlBarText = it
+                    },
+                    onSubmitUrl = {
+                        isEditingUrl = false
+                        keyboardController?.hide()
+                        onOpenUrl(urlBarText)
+                    },
+                    onBack = { webView.goBack() },
+                    onForward = { webView.goForward() },
+                    onReloadOrStop = {
+                        if (state.isLoading) webView.stopLoading() else webView.reload()
+                    },
+                    onHome = onNavigateHome,
+                    onBookmark = onToggleBookmark,
+                    onToggleDesktop = onToggleDesktopMode,
+                    onToggleLandscape = onToggleLandscape,
+                    onToggleExpandVideo = onToggleExpandVideo,
+                    onToggleFillMode = onToggleVideoFillMode,
+                    onToggleAdShield = onToggleAdShield,
+                    onCollapse = { onSetToolbarCollapsed(true) }
+                )
+            }
+
+            // Thin teal progress indicator during page loads
+            if (state.isLoading && !state.isNativeFullscreen) {
+                LinearProgressIndicator(
+                    progress = { (state.progress / 100f).coerceIn(0f, 1f) },
+                    color = TealPrimary,
+                    trackColor = ConsoleSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                )
+            }
+
+            // Main WebView viewport
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                AndroidView(
+                    factory = {
+                        (webView.parent as? ViewGroup)?.removeView(webView)
+                        webView
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Error overlay when offline or host unreachable
+                if (state.errorMessage != null) {
+                    BrowserErrorOverlay(
+                        message = state.errorMessage,
+                        onRetry = {
+                            onPageStarted(state.currentUrl)
+                            webView.reload()
+                        },
+                        onGoHome = onNavigateHome
+                    )
+                }
+            }
+        }
+
+        // Minimal floating restore pill when toolbar is collapsed (maximizes car display area!)
+        AnimatedVisibility(
+            visible = !state.isNativeFullscreen && state.isToolbarCollapsed,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(12.dp)
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (state.isCinemaExpanded) {
+                    FloatingControlPill(
+                        label = stringResource(
+                            if (state.isVideoCoverFill) R.string.browser_aspect_fill else R.string.browser_aspect_fit
+                        ),
+                        icon = Icons.Rounded.AspectRatio,
+                        accent = TealPrimary,
+                        onClick = onToggleVideoFillMode,
+                        testTag = "floating_aspect_button"
+                    )
+                    FloatingControlPill(
+                        label = stringResource(R.string.browser_exit_fullscreen),
+                        icon = Icons.Rounded.FullscreenExit,
+                        accent = AmberParked,
+                        onClick = onToggleExpandVideo,
+                        testTag = "floating_exit_cinema_button"
+                    )
+                }
+                FloatingControlPill(
+                    label = stringResource(R.string.browser_show_controls),
+                    icon = Icons.Rounded.ExpandMore,
+                    accent = TealPrimary,
+                    onClick = { onSetToolbarCollapsed(false) },
+                    testTag = "floating_expand_controls_button"
+                )
+            }
+        }
+
+        // Native HTML5 Fullscreen Video Overlay (used by YouTube fullscreen button)
+        if (customVideoView != null) {
+            AndroidView(
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                    }
+                },
+                update = { container ->
+                    val video = customVideoView
+                    container.removeAllViews()
+                    if (video != null) {
+                        (video.parent as? ViewGroup)?.removeView(video)
+                        container.addView(
+                            video,
+                            FrameLayout.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrowserTopControls(
+    urlText: String,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    isLoading: Boolean,
+    isDesktopMode: Boolean,
+    isBookmarked: Boolean,
+    isCinemaExpanded: Boolean,
+    isVideoCoverFill: Boolean,
+    isLandscapeLocked: Boolean,
+    isAdShieldEnabled: Boolean,
+    blockedAdsCount: Int,
+    onUrlChange: (String) -> Unit,
+    onSubmitUrl: () -> Unit,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onReloadOrStop: () -> Unit,
+    onHome: () -> Unit,
+    onBookmark: () -> Unit,
+    onToggleDesktop: () -> Unit,
+    onToggleLandscape: () -> Unit,
+    onToggleExpandVideo: () -> Unit,
+    onToggleFillMode: () -> Unit,
+    onToggleAdShield: () -> Unit,
+    onCollapse: () -> Unit
+) {
+    Surface(
+        color = ConsoleSurface,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    enabled = canGoBack,
+                    modifier = Modifier.testTag("browser_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = stringResource(R.string.browser_back),
+                        tint = if (canGoBack) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    )
+                }
+
+                IconButton(
+                    onClick = onForward,
+                    enabled = canGoForward,
+                    modifier = Modifier.testTag("browser_forward_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = stringResource(R.string.browser_forward),
+                        tint = if (canGoForward) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                    )
+                }
+
+                // Minimal borderless pill address bar
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(CircleShape)
+                        .background(ConsoleSurfaceHigh)
+                        .padding(horizontal = 16.dp)
+                ) {
+                    BasicTextField(
+                        value = urlText,
+                        onValueChange = onUrlChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(TealPrimary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = { onSubmitUrl() }),
+                        decorationBox = { inner ->
+                            if (urlText.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.browser_url_hint),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            inner()
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("browser_url_input")
+                    )
+                }
+
+                IconButton(
+                    onClick = onReloadOrStop,
+                    modifier = Modifier.testTag("browser_reload_button")
+                ) {
+                    Icon(
+                        imageVector = if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
+                        contentDescription = stringResource(
+                            if (isLoading) R.string.browser_stop else R.string.browser_reload
+                        ),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                IconButton(
+                    onClick = onCollapse,
+                    modifier = Modifier.testTag("browser_collapse_bar_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandLess,
+                        contentDescription = stringResource(R.string.browser_hide_controls),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                ToolbarChip(
+                    label = when {
+                        !isAdShieldEnabled -> stringResource(R.string.browser_shield_off)
+                        blockedAdsCount > 0 -> "${stringResource(R.string.browser_shield_on)} · $blockedAdsCount"
+                        else -> stringResource(R.string.browser_shield_on)
+                    },
+                    icon = Icons.Rounded.Shield,
+                    isActive = isAdShieldEnabled,
+                    onClick = onToggleAdShield,
+                    testTag = "browser_shield_chip"
+                )
+                ToolbarChip(
+                    label = stringResource(
+                        if (isCinemaExpanded) R.string.browser_exit_fullscreen else R.string.browser_fullscreen_video
+                    ),
+                    icon = if (isCinemaExpanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                    isActive = isCinemaExpanded,
+                    onClick = onToggleExpandVideo,
+                    testTag = "browser_expand_video_chip"
+                )
+                ToolbarChip(
+                    label = stringResource(
+                        if (isDesktopMode) R.string.browser_desktop_on else R.string.browser_mobile_on
+                    ),
+                    icon = if (isDesktopMode) Icons.Rounded.Computer else Icons.Rounded.Smartphone,
+                    isActive = isDesktopMode,
+                    onClick = onToggleDesktop,
+                    testTag = "browser_desktop_chip"
+                )
+                ToolbarChip(
+                    label = stringResource(
+                        if (isLandscapeLocked) R.string.browser_rotate_landscape else R.string.browser_rotate_portrait
+                    ),
+                    icon = Icons.Rounded.ScreenRotation,
+                    isActive = isLandscapeLocked,
+                    onClick = onToggleLandscape,
+                    testTag = "browser_rotate_chip"
+                )
+                if (isCinemaExpanded) {
+                    ToolbarChip(
+                        label = stringResource(
+                            if (isVideoCoverFill) R.string.browser_aspect_fill else R.string.browser_aspect_fit
+                        ),
+                        icon = Icons.Rounded.AspectRatio,
+                        isActive = isVideoCoverFill,
+                        onClick = onToggleFillMode,
+                        testTag = "browser_aspect_chip"
+                    )
+                }
+                ToolbarChip(
+                    label = stringResource(
+                        if (isBookmarked) R.string.browser_bookmarked else R.string.browser_bookmark
+                    ),
+                    icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                    isActive = isBookmarked,
+                    onClick = onBookmark,
+                    testTag = "browser_bookmark_chip"
+                )
+                ToolbarChip(
+                    label = stringResource(R.string.browser_home),
+                    icon = Icons.Rounded.Home,
+                    isActive = false,
+                    onClick = onHome,
+                    testTag = "browser_home_chip"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarChip(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        color = if (isActive) TealContainer else ConsoleSurfaceHigh,
+        shape = CircleShape,
+        modifier = Modifier
+            .height(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (isActive) TealPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (isActive) TealPrimary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingControlPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    accent: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        color = ObsidianBase.copy(alpha = 0.80f),
+        shape = CircleShape,
+        tonalElevation = 6.dp,
+        modifier = Modifier
+            .height(48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 16.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = accent,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun BrowserErrorOverlay(
+    message: String,
+    onRetry: () -> Unit,
+    onGoHome: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBase.copy(alpha = 0.96f))
+            .padding(24.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(ConsoleSurfaceHigh)
+                    .border(1.dp, ConsoleBorder, CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WifiOff,
+                    contentDescription = null,
+                    tint = AmberParked,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+            Text(
+                text = stringResource(R.string.browser_error_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = TealPrimary,
+                        contentColor = ObsidianBase
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("browser_retry_button")
+                ) {
+                    Text(stringResource(R.string.browser_error_retry))
+                }
+                Button(
+                    onClick = onGoHome,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ConsoleSurfaceHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text(stringResource(R.string.browser_home))
+                }
+            }
+        }
+    }
+}

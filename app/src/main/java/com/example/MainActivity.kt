@@ -1,0 +1,376 @@
+package com.example
+
+import android.content.pm.ActivityInfo
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.BookmarkEntity
+import com.example.ui.components.BookmarkEditorDialog
+import com.example.ui.components.ParkPlayBottomBar
+import com.example.ui.components.ParkPlayNavRail
+import com.example.ui.components.ParkedSafetyDialog
+import com.example.ui.screens.BrowserScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.state.AppDestination
+import com.example.ui.state.BrowserCommand
+import com.example.ui.state.ParkPlayViewModel
+import com.example.ui.theme.ConsoleBorder
+import com.example.ui.theme.ConsoleSurfaceHigh
+import com.example.ui.theme.ObsidianBase
+import com.example.ui.theme.ParkPlayTheme
+import com.example.ui.theme.TealPrimary
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val darkBar = ObsidianBase.toArgb()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(darkBar),
+            navigationBarStyle = SystemBarStyle.dark(darkBar)
+        )
+
+        val appContainer = (application as ParkPlayApp).container
+        val factory = ParkPlayViewModel.Factory(
+            repository = appContainer.repository,
+            settingsRepository = appContainer.settingsRepository
+        )
+
+        setContent {
+            ParkPlayTheme {
+                val viewModel: ParkPlayViewModel = viewModel(factory = factory)
+                ParkPlayRoot(
+                    viewModel = viewModel,
+                    onKeepScreenOnChanged = { keepOn ->
+                        if (keepOn) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    },
+                    onImmersiveModeChanged = { immersive ->
+                        val controller = WindowCompat.getInsetsController(window, window.decorView)
+                        if (immersive) {
+                            controller.systemBarsBehavior =
+                                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                            controller.hide(WindowInsetsCompat.Type.systemBars())
+                        } else {
+                            controller.show(WindowInsetsCompat.Type.systemBars())
+                        }
+                    },
+                    onLandscapeLockChanged = { landscape ->
+                        val activeDisplay = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                            display
+                        } else {
+                            @Suppress("DEPRECATION")
+                            windowManager.defaultDisplay
+                        }
+                        val isOnExternalCarDisplay =
+                            activeDisplay?.displayId != null && activeDisplay.displayId != android.view.Display.DEFAULT_DISPLAY
+                        val supportsLandscape =
+                            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SCREEN_LANDSCAPE)
+                        val supportsPortrait =
+                            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SCREEN_PORTRAIT)
+                        if (!isOnExternalCarDisplay && supportsLandscape && supportsPortrait) {
+                            requestedOrientation = if (landscape) {
+                                ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                            } else {
+                                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParkPlayRoot(
+    viewModel: ParkPlayViewModel,
+    onKeepScreenOnChanged: (Boolean) -> Unit,
+    onImmersiveModeChanged: (Boolean) -> Unit,
+    onLandscapeLockChanged: (Boolean) -> Unit
+) {
+    val currentDest by viewModel.currentDestination.collectAsStateWithLifecycle()
+    val browserState by viewModel.browserState.collectAsStateWithLifecycle()
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val history by viewModel.history.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val showSafetyDialog by viewModel.showSafetyDialog.collectAsStateWithLifecycle()
+    val isLandscapeLocked by viewModel.isLandscapeLocked.collectAsStateWithLifecycle()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val historyClearedMsg = stringResource(R.string.history_cleared)
+    val shieldEnabledMsg = stringResource(R.string.browser_shield_enabled_msg)
+    val shieldDisabledMsg = stringResource(R.string.browser_shield_disabled_msg)
+
+    var showBookmarkDialog by remember { mutableStateOf(false) }
+    var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
+
+    // Apply keep-screen-on window flag whenever active in browser or configured
+    LaunchedEffect(settings.keepScreenOn, currentDest, browserState.isNativeFullscreen, browserState.isCinemaExpanded) {
+        val shouldStayAwake = settings.keepScreenOn && (
+            currentDest == AppDestination.BROWSER ||
+                browserState.isNativeFullscreen ||
+                browserState.isCinemaExpanded
+            )
+        onKeepScreenOnChanged(shouldStayAwake)
+    }
+
+    // Apply immersive system bar hiding during fullscreen video or cinema expand
+    val isImmersive = currentDest == AppDestination.BROWSER &&
+        (browserState.isNativeFullscreen || browserState.isCinemaExpanded)
+    LaunchedEffect(isImmersive) {
+        onImmersiveModeChanged(isImmersive)
+    }
+
+    // Apply landscape orientation lock
+    LaunchedEffect(isLandscapeLocked) {
+        onLandscapeLockChanged(isLandscapeLocked)
+    }
+
+    // Collect toast/snackbar notifications
+    LaunchedEffect(viewModel.messages) {
+        viewModel.messages.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    // Back handler for secondary non-browser tabs to return to Cockpit Home
+    BackHandler(enabled = currentDest == AppDestination.LIBRARY || currentDest == AppDestination.SETTINGS) {
+        viewModel.navigateTo(AppDestination.HOME)
+    }
+
+    val hideChrome = isImmersive || (currentDest == AppDestination.BROWSER && browserState.isToolbarCollapsed)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBase)
+    ) {
+        val useNavRail = maxWidth >= 600.dp
+        val showBottomDock = !useNavRail && !hideChrome && currentDest != AppDestination.BROWSER
+
+        Scaffold(
+            containerColor = ObsidianBase,
+            snackbarHost = {
+                SnackbarHost(hostState = snackbarHostState) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = ConsoleSurfaceHigh,
+                        contentColor = Color.White,
+                        actionColor = TealPrimary,
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            bottom = if (showBottomDock) 86.dp else 12.dp
+                        )
+                    )
+                }
+            }
+        ) { _ ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (useNavRail && !hideChrome) {
+                        ParkPlayNavRail(
+                            current = currentDest,
+                            onSelect = { viewModel.navigateTo(it) }
+                        )
+                    }
+
+                    // Content viewport — keeps BrowserScreen mounted once started so video audio/session stays live
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                    ) {
+                        val mountBrowser = currentDest == AppDestination.BROWSER || browserState.hasStartedSession
+                        if (mountBrowser) {
+                            val isBrowserVisible = currentDest == AppDestination.BROWSER
+                            BrowserScreen(
+                                isVisible = isBrowserVisible,
+                                state = browserState,
+                                settings = settings,
+                                bookmarks = bookmarks,
+                                commands = viewModel.browserCommands,
+                                isLandscapeLocked = isLandscapeLocked,
+                                onNavigateHome = { viewModel.navigateTo(AppDestination.HOME) },
+                                onOpenUrl = { viewModel.openUrlInBrowser(it) },
+                                onToggleDesktopMode = { viewModel.toggleDesktopMode() },
+                                onToggleExpandVideo = { viewModel.toggleExpandVideo() },
+                                onCinemaModeResult = { viewModel.onCinemaModeResult(it) },
+                                onToggleVideoFillMode = { viewModel.toggleVideoFillMode() },
+                                onSetToolbarCollapsed = { viewModel.setToolbarCollapsed(it) },
+                                onToggleLandscape = { viewModel.toggleLandscapeLock() },
+                                onToggleBookmark = { viewModel.toggleBookmarkCurrentPage() },
+                                onNativeFullscreenChanged = { viewModel.onNativeFullscreenChanged(it) },
+                                onPageStarted = { viewModel.onPageStarted(it) },
+                                onProgressChanged = { viewModel.onProgressChanged(it) },
+                                onNavigationStateChanged = { back, fwd ->
+                                    viewModel.onNavigationStateChanged(back, fwd)
+                                },
+                                onPageFinished = { title, url, back, fwd ->
+                                    viewModel.onPageFinished(title, url, back, fwd)
+                                },
+                                onTitleReceived = { viewModel.onTitleReceived(it) },
+                                onPageError = { viewModel.onPageError(it) },
+                                onRedirectBlocked = { viewModel.onRedirectBlocked(it) },
+                                onAdBlocked = { viewModel.onAdRequestBlocked() },
+                                onToggleAdShield = {
+                                    viewModel.toggleAdBlocker(shieldEnabledMsg, shieldDisabledMsg)
+                                },
+                                onToastMessage = { viewModel.showToastMessage(it) },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(if (isBrowserVisible) 1f else 0f)
+                                    .graphicsLayer {
+                                        alpha = if (isBrowserVisible) 1f else 0f
+                                    }
+                            )
+                        }
+
+                        when (currentDest) {
+                            AppDestination.HOME -> {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .zIndex(2f)
+                                        .background(ObsidianBase)
+                                ) {
+                                    HomeScreen(
+                                        bookmarks = bookmarks,
+                                        history = history,
+                                        hasLastUrl = settings.lastUrl.isNotBlank(),
+                                        onOpenUrl = { viewModel.openUrlInBrowser(it) },
+                                        onResumeLast = { viewModel.resumeLastOrLaunchYouTube() },
+                                        onOpenLibrary = { viewModel.navigateTo(AppDestination.LIBRARY) },
+                                        onAddBookmark = {
+                                            editingBookmark = null
+                                            showBookmarkDialog = true
+                                        }
+                                    )
+                                }
+                            }
+
+                            AppDestination.LIBRARY -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .zIndex(2f)
+                                        .background(ObsidianBase)
+                                ) {
+                                    LibraryScreen(
+                                        bookmarks = bookmarks,
+                                        history = history,
+                                        isWideLayout = useNavRail,
+                                        onOpenUrl = { viewModel.openUrlInBrowser(it) },
+                                        onAddBookmark = {
+                                            editingBookmark = null
+                                            showBookmarkDialog = true
+                                        },
+                                        onEditBookmark = {
+                                            editingBookmark = it
+                                            showBookmarkDialog = true
+                                        },
+                                        onDeleteBookmark = { viewModel.deleteBookmark(it) },
+                                        onDeleteHistoryItem = { viewModel.deleteHistoryItem(it) },
+                                        onClearHistory = { viewModel.clearHistory(historyClearedMsg) }
+                                    )
+                                }
+                            }
+
+                            AppDestination.SETTINGS -> {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .zIndex(2f)
+                                        .background(ObsidianBase)
+                                ) {
+                                    SettingsScreen(
+                                        settings = settings,
+                                        isWideLayout = useNavRail,
+                                        onKeepScreenOnChange = { viewModel.updateKeepScreenOn(it) },
+                                        onAutoLandscapeChange = { viewModel.updateAutoLandscape(it) },
+                                        onDesktopModeDefaultChange = { viewModel.updateDesktopModeDefault(it) },
+                                        onBlockRedirectsChange = { viewModel.updateBlockRedirects(it) },
+                                        onAutoHideToolbarChange = { viewModel.updateAutoHideToolbar(it) },
+                                        onAdBlockerChange = { viewModel.updateAdBlockerEnabled(it) },
+                                        onSearchEngineChange = { viewModel.updateSearchEngine(it) },
+                                        onClearCache = { viewModel.sendBrowserCommand(BrowserCommand.ClearCache) },
+                                        onClearCookies = { viewModel.sendBrowserCommand(BrowserCommand.ClearCookies) },
+                                        onClearHistory = { viewModel.clearHistory(historyClearedMsg) },
+                                        onShowSafetyNotice = { viewModel.showSafetyNoticeAgain() }
+                                    )
+                                }
+                            }
+
+                            AppDestination.BROWSER -> Unit
+                        }
+                    }
+                }
+
+                // Floating Material 3 Expressive pill dock on compact portrait screens
+                if (showBottomDock) {
+                    ParkPlayBottomBar(
+                        current = currentDest,
+                        onSelect = { viewModel.navigateTo(it) },
+                        modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                    )
+                }
+            }
+        }
+    }
+
+    if (showSafetyDialog) {
+        ParkedSafetyDialog(onConfirm = { viewModel.acknowledgeSafetyDialog() })
+    }
+
+    if (showBookmarkDialog) {
+        BookmarkEditorDialog(
+            existing = editingBookmark,
+            onDismiss = { showBookmarkDialog = false },
+            onSave = { id, title, url, category ->
+                viewModel.saveBookmark(id, title, url, category)
+                showBookmarkDialog = false
+            }
+        )
+    }
+}
