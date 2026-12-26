@@ -87,12 +87,16 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import com.example.R
 import com.example.ui.components.AudioTrackPickerMenu
 import com.example.ui.components.MediaTrackOption
@@ -113,6 +117,11 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 
 private enum class ActivePlayerMenu { NONE, AUDIO, SUBTITLES, ASPECT, SPEED }
+private enum class VideoDecoderMode { HW_PLUS, SW }
+
+private fun isHighResVideo(width: Int, height: Int): Boolean {
+    return maxOf(width, height) >= 2500 || minOf(width, height) >= 1400
+}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -128,6 +137,10 @@ fun LocalVideoPlayerScreen(
     val context = LocalContext.current
     val subtitleLoadedMsg = stringResource(R.string.player_subtitle_loaded)
     val subtitleErrorMsg = stringResource(R.string.player_subtitle_error)
+    val switchedToSwMsg = stringResource(R.string.player_decoder_switched_sw)
+    val switchedToHwMsg = stringResource(R.string.player_decoder_switched_hw)
+    val auto4kSwMsg = stringResource(R.string.player_decoder_auto_4k_sw)
+    val heavy4kTipMsg = stringResource(R.string.player_heavy_4k_tip)
 
     var activeMenu by remember { mutableStateOf(ActivePlayerMenu.NONE) }
     var hudVisible by remember { mutableStateOf(true) }
@@ -144,6 +157,15 @@ fun LocalVideoPlayerScreen(
     var durationMs by remember { mutableLongStateOf(video.durationMs) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
+    // Snapdragon 695 & similar SoCs reject 4K in hardware MediaCodec: start 4K/2K straight in FFmpeg SW mode
+    val initialDecoder = remember(video.uriString) {
+        if (isHighResVideo(video.width, video.height)) VideoDecoderMode.SW else VideoDecoderMode.HW_PLUS
+    }
+    var decoderMode by remember(video.uriString) { mutableStateOf(initialDecoder) }
+    var didAutoFallbackToSw by remember(video.uriString) { mutableStateOf(initialDecoder == VideoDecoderMode.SW) }
+    var didShowHeavy4kTip by remember(video.uriString) { mutableStateOf(false) }
+    var resumePlayWhenReady by remember(video.uriString) { mutableStateOf(true) }
+
     var externalSubtitleUri by remember(video.uriString) {
         mutableStateOf(video.savedSubtitleUri?.let { runCatching { Uri.parse(it) }.getOrNull() })
     }
@@ -158,13 +180,36 @@ fun LocalVideoPlayerScreen(
         interactionTick++
     }
 
-    val exoPlayer = remember(video.uriString) {
-        val renderersFactory = DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
-            .setEnableDecoderFallback(true)
-        ExoPlayer.Builder(context, renderersFactory).build().apply {
-            playWhenReady = true
+    LaunchedEffect(video.uriString) {
+        if (initialDecoder == VideoDecoderMode.SW) {
+            onToastMessage(auto4kSwMsg)
         }
+    }
+
+    val exoPlayer = remember(video.uriString, decoderMode) {
+        val renderersFactory = NextRenderersFactory(context)
+            .setExtensionRendererMode(
+                if (decoderMode == VideoDecoderMode.SW) {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                } else {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                }
+            )
+            .setEnableDecoderFallback(true)
+        val trackSelector = DefaultTrackSelector(context).apply {
+            parameters = buildUponParameters()
+                .setExceedVideoConstraintsIfNecessary(true)
+                .setExceedRendererCapabilitiesIfNecessary(true)
+                .build()
+        }
+        ExoPlayer.Builder(context, renderersFactory)
+            .setTrackSelector(trackSelector)
+            .build()
+            .apply {
+                playWhenReady = resumePlayWhenReady
+                volume = if (isMuted) 0f else 1f
+                setPlaybackSpeed(playbackSpeed)
+            }
     }
 
     fun buildMediaItem(subUri: Uri?): MediaItem {
@@ -204,7 +249,7 @@ fun LocalVideoPlayerScreen(
         }
     }
 
-    // Listen to ExoPlayer events
+    // Listen to ExoPlayer events & dropped frames
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
@@ -233,19 +278,57 @@ fun LocalVideoPlayerScreen(
                 refreshTracksFromPlayer(exoPlayer)
             }
 
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                // If an unknown-resolution file turns out to be 4K/2K in HW+, switch straight to SW
+                if (decoderMode == VideoDecoderMode.HW_PLUS && !didAutoFallbackToSw &&
+                    isHighResVideo(videoSize.width, videoSize.height)
+                ) {
+                    didAutoFallbackToSw = true
+                    currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    resumePlayWhenReady = exoPlayer.playWhenReady
+                    decoderMode = VideoDecoderMode.SW
+                    onToastMessage(auto4kSwMsg)
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
-                errorText = error.localizedMessage ?: "Unsupported video format or corrupted file"
-                hudVisible = true
+                if (decoderMode == VideoDecoderMode.HW_PLUS && !didAutoFallbackToSw) {
+                    didAutoFallbackToSw = true
+                    currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    resumePlayWhenReady = exoPlayer.playWhenReady
+                    decoderMode = VideoDecoderMode.SW
+                    onToastMessage(switchedToSwMsg)
+                } else {
+                    errorText = error.localizedMessage ?: "Unsupported video format or corrupted file"
+                    hudVisible = true
+                }
+            }
+        }
+        val analyticsListener = object : AnalyticsListener {
+            override fun onDroppedVideoFrames(
+                eventTime: AnalyticsListener.EventTime,
+                droppedFrames: Int,
+                elapsedMs: Long
+            ) {
+                if (decoderMode == VideoDecoderMode.SW && !didShowHeavy4kTip && droppedFrames >= 25) {
+                    didShowHeavy4kTip = true
+                    onToastMessage(heavy4kTipMsg)
+                }
             }
         }
         exoPlayer.addListener(listener)
+        exoPlayer.addAnalyticsListener(analyticsListener)
 
         onDispose {
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            currentPosMs = pos
+            resumePlayWhenReady = exoPlayer.playWhenReady
             onSaveProgress(
-                exoPlayer.currentPosition.coerceAtLeast(0L),
+                pos,
                 exoPlayer.duration.takeIf { it > 0L } ?: durationMs,
                 externalSubtitleUri?.toString()
             )
+            exoPlayer.removeAnalyticsListener(analyticsListener)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -385,11 +468,13 @@ fun LocalVideoPlayerScreen(
                 }
             },
             update = { view ->
-                view.resizeMode = resizeMode
-                view.videoSurfaceView?.apply {
-                    scaleX = videoScale
-                    scaleY = videoScale
+                if (view.player !== exoPlayer) {
+                    view.player = exoPlayer
                 }
+                view.resizeMode = resizeMode
+                // Apply extra Zoom/Max scale on the PlayerView container instead of mutating the raw SurfaceView
+                view.scaleX = videoScale
+                view.scaleY = videoScale
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -631,6 +716,32 @@ fun LocalVideoPlayerScreen(
                                 )
                             }
                         }
+
+                        LocalHudPillButton(
+                            label = stringResource(
+                                if (decoderMode == VideoDecoderMode.SW) R.string.player_decoder_sw else R.string.player_decoder_hw
+                            ),
+                            icon = null,
+                            isActive = decoderMode == VideoDecoderMode.SW,
+                            accent = TealPrimary,
+                            onClick = {
+                                bumpAutoHide()
+                                val posNow = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                currentPosMs = posNow
+                                resumePlayWhenReady = exoPlayer.playWhenReady
+                                didAutoFallbackToSw = true
+                                val nextMode = if (decoderMode == VideoDecoderMode.SW) {
+                                    VideoDecoderMode.HW_PLUS
+                                } else {
+                                    VideoDecoderMode.SW
+                                }
+                                decoderMode = nextMode
+                                onToastMessage(
+                                    if (nextMode == VideoDecoderMode.SW) switchedToSwMsg else switchedToHwMsg
+                                )
+                            },
+                            testTag = "local_player_decoder_button"
+                        )
 
                         LocalHudPillButton(
                             label = stringResource(R.string.player_audio_tracks),

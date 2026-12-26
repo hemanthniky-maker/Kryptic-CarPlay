@@ -205,4 +205,10 @@
     <string name="player_error_title">Playback error</string>
     <string name="player_error_retry">Retry</string>
     <string name="player_buffering">Loading video…</string>
+    <string name="player_decoder_hw">HW+</string>
+    <string name="player_decoder_sw">SW</string>
+    <string name="player_decoder_switched_sw">Switched to SW decoder</string>
+    <string name="player_decoder_switched_hw">Switched to HW+ decoder</string>
+    <string name="player_decoder_auto_4k_sw">4K video · using SW decoder</string>
+    <string name="player_heavy_4k_tip">4K 60fps or very high bitrate may drop frames in SW mode</string>
 </resources>
