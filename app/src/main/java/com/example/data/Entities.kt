@@ -17,6 +17,25 @@ enum class SearchEngine(val label: String, val searchPrefix: String) {
     DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q=")
 }
 
+enum class VideoDecoderMode(val badge: String, val label: String, val description: String) {
+    HW("HW", "Hardware", "Battery saver · device decoders only"),
+    HW_PLUS("HW+", "Hardware+", "Recommended · hardware + FFmpeg fallback"),
+    SW("SW", "Software", "FFmpeg preferred · best format compatibility")
+}
+
+enum class SubtitleTextColor(val label: String, val argb: Int) {
+    WHITE("White", 0xFFFFFFFF.toInt()),
+    AMBER("Amber", 0xFFFFD54F.toInt()),
+    TEAL("Teal", 0xFF4FD8D8.toInt()),
+    GREEN("Green", 0xFFA5D6A7.toInt())
+}
+
+enum class SubtitleBackgroundStyle(val label: String) {
+    BOX("Box"),
+    OUTLINE("Outline"),
+    SHADOW("Shadow")
+}
+
 @Entity(tableName = "bookmarks")
 data class BookmarkEntity(
     @PrimaryKey(autoGenerate = true) val id: Int = 0,
@@ -56,5 +75,9 @@ data class AppSettings(
     val safetyAcknowledged: Boolean = false,
     val lastUrl: String = "",
     val desktopHosts: Set<String> = emptySet(),
-    val mobileHosts: Set<String> = emptySet()
+    val mobileHosts: Set<String> = emptySet(),
+    val decoderMode: VideoDecoderMode = VideoDecoderMode.HW_PLUS,
+    val subtitleFontSizeSp: Float = 20f,
+    val subtitleTextColor: SubtitleTextColor = SubtitleTextColor.WHITE,
+    val subtitleBackgroundStyle: SubtitleBackgroundStyle = SubtitleBackgroundStyle.BOX
 )

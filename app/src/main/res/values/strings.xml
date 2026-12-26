@@ -208,4 +208,20 @@
     <string name="player_error_unsupported_body">Your phone\'s built-in decoder does not support this video or audio codec.</string>
     <string name="player_buffering">Loading video…</string>
     <string name="videos_browse_short">Browse</string>
+    <string name="player_decoder_title">Decoder</string>
+    <string name="player_decoder_try_sw">Try SW (FFmpeg)</string>
+    <string name="player_lock">Lock</string>
+    <string name="player_unlock">Unlock</string>
+    <string name="player_locked_hint">Screen locked · tap to unlock</string>
+    <string name="player_rotate">Rotate</string>
+    <string name="player_brightness">Brightness</string>
+    <string name="player_volume">Volume</string>
+    <string name="player_subs_tab_tracks">Tracks</string>
+    <string name="player_subs_tab_style">Style &amp; Sync</string>
+    <string name="player_sub_size">Text size</string>
+    <string name="player_sub_sync">Sync delay</string>
+    <string name="player_sub_sync_reset">Reset</string>
+    <string name="player_sub_color">Color</string>
+    <string name="player_sub_background">Background</string>
+    <string name="player_sub_preview">Sample subtitle preview</string>
 </resources>

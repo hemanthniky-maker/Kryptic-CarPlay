@@ -10,6 +10,9 @@ import com.example.data.HistoryEntity
 import com.example.data.ParkPlayRepository
 import com.example.data.SearchEngine
 import com.example.data.SettingsRepository
+import com.example.data.SubtitleBackgroundStyle
+import com.example.data.SubtitleTextColor
+import com.example.data.VideoDecoderMode
 import com.example.util.UrlUtils
 import com.example.util.VideoAspectMode
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -531,6 +534,22 @@ class ParkPlayViewModel(
 
     fun updateSearchEngine(engine: SearchEngine) = viewModelScope.launch {
         settingsRepository.setSearchEngine(engine)
+    }
+
+    fun updateDecoderMode(mode: VideoDecoderMode) = viewModelScope.launch {
+        settingsRepository.setDecoderMode(mode)
+    }
+
+    fun updateSubtitleFontSizeSp(sizeSp: Float) = viewModelScope.launch {
+        settingsRepository.setSubtitleFontSizeSp(sizeSp)
+    }
+
+    fun updateSubtitleTextColor(color: SubtitleTextColor) = viewModelScope.launch {
+        settingsRepository.setSubtitleTextColor(color)
+    }
+
+    fun updateSubtitleBackgroundStyle(style: SubtitleBackgroundStyle) = viewModelScope.launch {
+        settingsRepository.setSubtitleBackgroundStyle(style)
     }
 
     class Factory(

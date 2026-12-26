@@ -498,7 +498,15 @@ private fun ParkPlayRoot(
                                     if (activeLocalVideo != null) {
                                         LocalVideoPlayerScreen(
                                             video = activeLocalVideo,
+                                            decoderMode = settings.decoderMode,
+                                            subtitleFontSizeSp = settings.subtitleFontSizeSp,
+                                            subtitleTextColor = settings.subtitleTextColor,
+                                            subtitleBackgroundStyle = settings.subtitleBackgroundStyle,
                                             touchRecoveryTick = touchRecoveryTick,
+                                            onDecoderModeChange = { viewModel.updateDecoderMode(it) },
+                                            onSubtitleFontSizeChange = { viewModel.updateSubtitleFontSizeSp(it) },
+                                            onSubtitleTextColorChange = { viewModel.updateSubtitleTextColor(it) },
+                                            onSubtitleBackgroundStyleChange = { viewModel.updateSubtitleBackgroundStyle(it) },
                                             onSaveProgress = { posMs, durMs, subUri ->
                                                 localMediaViewModel.savePlaybackProgress(
                                                     item = activeLocalVideo,

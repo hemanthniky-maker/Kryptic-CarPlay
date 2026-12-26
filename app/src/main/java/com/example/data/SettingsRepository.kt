@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -30,6 +31,10 @@ class SettingsRepository(private val context: Context) {
         val LAST_URL = stringPreferencesKey("last_url")
         val DESKTOP_HOSTS = stringSetPreferencesKey("desktop_hosts")
         val MOBILE_HOSTS = stringSetPreferencesKey("mobile_hosts")
+        val DECODER_MODE = stringPreferencesKey("video_decoder_mode")
+        val SUBTITLE_FONT_SIZE_SP = floatPreferencesKey("subtitle_font_size_sp")
+        val SUBTITLE_TEXT_COLOR = stringPreferencesKey("subtitle_text_color")
+        val SUBTITLE_BG_STYLE = stringPreferencesKey("subtitle_bg_style")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data
@@ -43,6 +48,12 @@ class SettingsRepository(private val context: Context) {
         .map { prefs ->
             val engineName = prefs[Keys.SEARCH_ENGINE] ?: SearchEngine.GOOGLE.name
             val engine = SearchEngine.entries.firstOrNull { it.name == engineName } ?: SearchEngine.GOOGLE
+            val decoderName = prefs[Keys.DECODER_MODE] ?: VideoDecoderMode.HW_PLUS.name
+            val decoderMode = VideoDecoderMode.entries.firstOrNull { it.name == decoderName } ?: VideoDecoderMode.HW_PLUS
+            val subColorName = prefs[Keys.SUBTITLE_TEXT_COLOR] ?: SubtitleTextColor.WHITE.name
+            val subColor = SubtitleTextColor.entries.firstOrNull { it.name == subColorName } ?: SubtitleTextColor.WHITE
+            val subBgName = prefs[Keys.SUBTITLE_BG_STYLE] ?: SubtitleBackgroundStyle.BOX.name
+            val subBg = SubtitleBackgroundStyle.entries.firstOrNull { it.name == subBgName } ?: SubtitleBackgroundStyle.BOX
             AppSettings(
                 keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
                 autoLandscapeFullscreen = prefs[Keys.AUTO_LANDSCAPE_FULLSCREEN] ?: true,
@@ -54,7 +65,11 @@ class SettingsRepository(private val context: Context) {
                 safetyAcknowledged = prefs[Keys.SAFETY_ACKNOWLEDGED] ?: false,
                 lastUrl = prefs[Keys.LAST_URL] ?: "",
                 desktopHosts = prefs[Keys.DESKTOP_HOSTS] ?: emptySet(),
-                mobileHosts = prefs[Keys.MOBILE_HOSTS] ?: emptySet()
+                mobileHosts = prefs[Keys.MOBILE_HOSTS] ?: emptySet(),
+                decoderMode = decoderMode,
+                subtitleFontSizeSp = (prefs[Keys.SUBTITLE_FONT_SIZE_SP] ?: 20f).coerceIn(14f, 36f),
+                subtitleTextColor = subColor,
+                subtitleBackgroundStyle = subBg
             )
         }
 
@@ -112,5 +127,21 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.DESKTOP_HOSTS] = nextDesktop
             prefs[Keys.MOBILE_HOSTS] = nextMobile
         }
+    }
+
+    suspend fun setDecoderMode(mode: VideoDecoderMode) {
+        context.dataStore.edit { it[Keys.DECODER_MODE] = mode.name }
+    }
+
+    suspend fun setSubtitleFontSizeSp(sizeSp: Float) {
+        context.dataStore.edit { it[Keys.SUBTITLE_FONT_SIZE_SP] = sizeSp.coerceIn(14f, 36f) }
+    }
+
+    suspend fun setSubtitleTextColor(color: SubtitleTextColor) {
+        context.dataStore.edit { it[Keys.SUBTITLE_TEXT_COLOR] = color.name }
+    }
+
+    suspend fun setSubtitleBackgroundStyle(style: SubtitleBackgroundStyle) {
+        context.dataStore.edit { it[Keys.SUBTITLE_BG_STYLE] = style.name }
     }
 }

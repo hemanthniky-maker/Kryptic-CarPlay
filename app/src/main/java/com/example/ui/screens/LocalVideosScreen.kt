@@ -135,7 +135,7 @@ fun LocalVideosScreen(
         openVideoFileLauncher.launch(arrayOf("video/*", "application/x-matroska", "application/octet-stream"))
     }
 
-    val columns = if (isWideLayout) 3 else 1
+    val columns = if (isWideLayout) 3 else 2
     val bottomClearance = if (isWideLayout) 24.dp else 96.dp
 
     Column(
@@ -599,12 +599,12 @@ private fun LocalVideoCard(
                     .aspectRatio(16f / 9f)
             )
             Column(
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.padding(12.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
             ) {
                 Text(
                     text = item.title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
