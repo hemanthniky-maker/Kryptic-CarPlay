@@ -1,10 +1,13 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -83,7 +86,7 @@ fun CarVideoPlayerHud(
     onSkipBy: (Double) -> Unit,
     onToggleMute: () -> Unit,
     onCycleSpeed: () -> Unit,
-    onCycleAspect: () -> Unit,
+    onSelectAspectMode: (VideoAspectMode) -> Unit,
     onToggleAdShield: () -> Unit,
     onExit: () -> Unit,
     modifier: Modifier = Modifier
@@ -92,14 +95,20 @@ fun CarVideoPlayerHud(
     var interactionTick by remember { mutableIntStateOf(0) }
     var isDraggingSlider by remember { mutableStateOf(false) }
     var dragSeconds by remember { mutableFloatStateOf(0f) }
+    var showAspectPicker by remember { mutableStateOf(false) }
 
     fun bumpAutoHide() {
         hudVisible = true
         interactionTick++
     }
 
-    LaunchedEffect(hudVisible, interactionTick, isDraggingSlider, playerState.isPlaying) {
-        if (hudVisible && !isDraggingSlider && playerState.isPlaying) {
+    BackHandler(enabled = showAspectPicker) {
+        showAspectPicker = false
+        bumpAutoHide()
+    }
+
+    LaunchedEffect(hudVisible, interactionTick, isDraggingSlider, showAspectPicker, playerState.isPlaying) {
+        if (hudVisible && !isDraggingSlider && !showAspectPicker && playerState.isPlaying) {
             delay(4000L)
             hudVisible = false
         }
@@ -116,12 +125,7 @@ fun CarVideoPlayerHud(
         playerState.currentTimeSec.coerceIn(0.0, if (durationSec > 0.0) durationSec else Double.MAX_VALUE)
     }
 
-    val aspectLabel = when (aspectMode) {
-        VideoAspectMode.FIT -> stringResource(R.string.browser_aspect_fit)
-        VideoAspectMode.FILL -> stringResource(R.string.browser_aspect_fill)
-        VideoAspectMode.ZOOM -> stringResource(R.string.browser_aspect_zoom)
-        VideoAspectMode.MAX -> stringResource(R.string.browser_aspect_max)
-    }
+    val aspectLabel = stringResource(aspectModeLabelRes(aspectMode))
 
     val shieldLabel = when {
         !isAdShieldEnabled -> stringResource(R.string.browser_shield_off)
@@ -136,7 +140,10 @@ fun CarVideoPlayerHud(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) {
-                if (hudVisible) {
+                if (showAspectPicker) {
+                    showAspectPicker = false
+                    bumpAutoHide()
+                } else if (hudVisible) {
                     hudVisible = false
                 } else {
                     bumpAutoHide()
@@ -243,11 +250,15 @@ fun CarVideoPlayerHud(
                         HudPillButton(
                             label = aspectLabel,
                             icon = Icons.Rounded.AspectRatio,
-                            containerColor = ObsidianBase.copy(alpha = 0.76f),
+                            containerColor = if (showAspectPicker) {
+                                TealContainer.copy(alpha = 0.94f)
+                            } else {
+                                ObsidianBase.copy(alpha = 0.76f)
+                            },
                             contentColor = TealPrimary,
                             onClick = {
                                 bumpAutoHide()
-                                onCycleAspect()
+                                showAspectPicker = !showAspectPicker
                             },
                             testTag = "car_player_aspect_button"
                         )
@@ -430,6 +441,28 @@ fun CarVideoPlayerHud(
                             }
                         }
                     }
+                }
+
+                // One-tap Fit / Fill / Zoom / Max popup anchored under top-right pill
+                AnimatedVisibility(
+                    visible = showAspectPicker,
+                    enter = fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMedium)) +
+                        scaleIn(initialScale = 0.94f),
+                    exit = fadeOut(animationSpec = spring(stiffness = Spring.StiffnessMedium)) +
+                        scaleOut(targetScale = 0.94f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(top = 68.dp, end = 16.dp)
+                ) {
+                    VideoAspectPickerMenu(
+                        selectedMode = aspectMode,
+                        onSelectMode = { mode ->
+                            showAspectPicker = false
+                            onSelectAspectMode(mode)
+                            bumpAutoHide()
+                        }
+                    )
                 }
             }
         }

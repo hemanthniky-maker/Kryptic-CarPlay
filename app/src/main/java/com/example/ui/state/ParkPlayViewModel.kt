@@ -66,7 +66,7 @@ data class BrowserUiState(
     val isCinemaExpanded: Boolean = false,
     val videoAspectMode: VideoAspectMode = VideoAspectMode.FILL,
     val videoPlayerState: VideoPlayerState = VideoPlayerState(),
-    val isToolbarCollapsed: Boolean = false,
+    val isToolbarCollapsed: Boolean = true,
     val blockedAdsCount: Int = 0,
     val errorMessage: String? = null,
     val hasStartedSession: Boolean = false
@@ -144,7 +144,7 @@ class ParkPlayViewModel(
             it.copy(
                 currentUrl = adapted,
                 errorMessage = null,
-                isToolbarCollapsed = false,
+                isToolbarCollapsed = true,
                 isCinemaExpanded = false,
                 hasStartedSession = true
             )
@@ -196,10 +196,13 @@ class ParkPlayViewModel(
         }
     }
 
+    fun setVideoAspectMode(mode: VideoAspectMode) {
+        _browserState.update { it.copy(videoAspectMode = mode) }
+        _browserCommands.tryEmit(BrowserCommand.SetVideoAspectMode(mode))
+    }
+
     fun toggleVideoFillMode() {
-        val nextMode = _browserState.value.videoAspectMode.next()
-        _browserState.update { it.copy(videoAspectMode = nextMode) }
-        _browserCommands.tryEmit(BrowserCommand.SetVideoAspectMode(nextMode))
+        setVideoAspectMode(_browserState.value.videoAspectMode.next())
     }
 
     fun onVideoPlayerStateUpdated(newState: VideoPlayerState) {

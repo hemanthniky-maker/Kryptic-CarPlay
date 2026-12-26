@@ -364,7 +364,7 @@ private fun ParkPlayRoot(
                                 onToggleDesktopMode = { viewModel.toggleDesktopMode() },
                                 onToggleExpandVideo = { viewModel.toggleExpandVideo() },
                                 onCinemaModeResult = { viewModel.onCinemaModeResult(it) },
-                                onToggleVideoFillMode = { viewModel.toggleVideoFillMode() },
+                                onSelectVideoAspectMode = { viewModel.setVideoAspectMode(it) },
                                 onSetToolbarCollapsed = { viewModel.setToolbarCollapsed(it) },
                                 onToggleLandscape = { viewModel.toggleLandscapeLock() },
                                 onToggleBookmark = { viewModel.toggleBookmarkCurrentPage() },

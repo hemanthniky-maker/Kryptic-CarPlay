@@ -43,6 +43,11 @@
     <string name="browser_aspect_fill">Fill</string>
     <string name="browser_aspect_zoom">Zoom</string>
     <string name="browser_aspect_max">Max</string>
+    <string name="browser_aspect_picker_title">Video size</string>
+    <string name="browser_aspect_fit_desc">Default · full frame</string>
+    <string name="browser_aspect_fill_desc">Crop to widescreen</string>
+    <string name="browser_aspect_zoom_desc">1.3× closer</string>
+    <string name="browser_aspect_max_desc">1.6× remove bars</string>
     <string name="browser_keyboard">Keyboard</string>
     <string name="keyboard_field_text">Text</string>
     <string name="keyboard_field_email">Email</string>
@@ -58,6 +63,10 @@
     <string name="keyboard_backspace">Delete</string>
     <string name="keyboard_shift">Shift</string>
     <string name="keyboard_space">Space</string>
+    <string name="keyboard_ready">Ready</string>
+    <string name="keyboard_tap_box">Tap a box</string>
+    <string name="keyboard_scan">Scan</string>
+    <string name="browser_menu">Menu</string>
     <string name="player_play">Play</string>
     <string name="player_pause">Pause</string>
     <string name="player_rewind_10">Back 10 seconds</string>

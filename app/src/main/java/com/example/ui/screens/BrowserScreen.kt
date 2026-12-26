@@ -27,7 +27,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -40,37 +40,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.Bookmark
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.ScreenRotation
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -89,22 +68,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.data.AppSettings
 import com.example.data.BookmarkEntity
+import com.example.ui.components.BrowserFloatingMenuOverlay
 import com.example.ui.components.CarTouchKeyboard
 import com.example.ui.components.CarVideoPlayerHud
+import com.example.ui.components.FloatingMenuDot
+import com.example.ui.components.VideoAspectPickerMenu
+import com.example.ui.components.aspectModeLabelRes
 import com.example.ui.state.BrowserCommand
 import com.example.ui.state.BrowserUiState
 import com.example.ui.state.VideoPlayerState
@@ -113,7 +93,6 @@ import com.example.ui.theme.ConsoleBorder
 import com.example.ui.theme.ConsoleSurface
 import com.example.ui.theme.ConsoleSurfaceHigh
 import com.example.ui.theme.ObsidianBase
-import com.example.ui.theme.TealContainer
 import com.example.ui.theme.TealPrimary
 import com.example.util.AdBlocker
 import com.example.util.CarKeyboardFieldKind
@@ -145,7 +124,7 @@ fun BrowserScreen(
     onToggleDesktopMode: () -> Unit,
     onToggleExpandVideo: () -> Unit,
     onCinemaModeResult: (Boolean) -> Unit,
-    onToggleVideoFillMode: () -> Unit,
+    onSelectVideoAspectMode: (VideoAspectMode) -> Unit,
     onSetToolbarCollapsed: (Boolean) -> Unit,
     onToggleLandscape: () -> Unit,
     onToggleBookmark: () -> Unit,
@@ -187,13 +166,15 @@ fun BrowserScreen(
     var customVideoView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var showFullscreenPill by remember { mutableStateOf(true) }
+    var showNativeAspectPicker by remember { mutableStateOf(false) }
     var nativeFsWidth by remember { mutableIntStateOf(0) }
     var nativeFsHeight by remember { mutableIntStateOf(0) }
     val latestAspectMode by rememberUpdatedState(state.videoAspectMode)
     val latestIsExternalDisplay by rememberUpdatedState(isExternalCarDisplay)
 
-    // Transient built-in Car Touch Keyboard state (never persisted or logged)
+    // Transient built-in Car Touch Keyboard & floating menu state
     var carKeyboardState by remember { mutableStateOf(CarKeyboardState()) }
+    var showFloatingMenu by remember { mutableStateOf(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     // Retain single WebView instance across recompositions & tab switches
@@ -246,27 +227,27 @@ fun BrowserScreen(
     // Configure WebView clients & SPA Google Sign-In input bridge
     DisposableEffect(webView) {
         val jsBridge = KrypticKeyboardJsBridge(
-            onInputFocused = { kind, currentVal, isAutoSpawn ->
+            onInputFocused = { kind, currentVal ->
                 mainHandler.post {
-                    val shouldOpenCarKb = kind == CarKeyboardFieldKind.PASSWORD ||
-                        latestIsExternalDisplay ||
-                        (isAutoSpawn && kind == CarKeyboardFieldKind.PASSWORD)
-                    if (shouldOpenCarKb) {
+                    val shouldAutoShow = kind == CarKeyboardFieldKind.PASSWORD && latestIsExternalDisplay
+                    if (carKeyboardState.isVisible && carKeyboardState.target == CarKeyboardTarget.WEB_INPUT) {
+                        carKeyboardState = carKeyboardState.copy(
+                            fieldKind = kind,
+                            isFieldAttached = true,
+                            currentText = currentVal
+                        )
+                    } else if (shouldAutoShow) {
                         carKeyboardState = CarKeyboardState(
                             isVisible = true,
                             fieldKind = kind,
+                            isFieldAttached = true,
                             currentText = currentVal,
                             isPasswordVisible = false,
                             target = CarKeyboardTarget.WEB_INPUT
                         )
-                    } else if (carKeyboardState.isVisible && carKeyboardState.target == CarKeyboardTarget.WEB_INPUT) {
-                        carKeyboardState = carKeyboardState.copy(
-                            fieldKind = kind,
-                            currentText = currentVal
-                        )
                     }
-                    // Also trigger system IME fix for phone/tablet non-password use
-                    if (!shouldOpenCarKb) {
+                    // Refresh Android InputConnection so SPA Email -> Password transitions re-bind cleanly
+                    if (!carKeyboardState.isVisible) {
                         requestSystemKeyboard(webView)
                     }
                 }
@@ -276,6 +257,7 @@ fun BrowserScreen(
                     if (carKeyboardState.isVisible && carKeyboardState.target == CarKeyboardTarget.WEB_INPUT) {
                         carKeyboardState = carKeyboardState.copy(
                             fieldKind = kind,
+                            isFieldAttached = true,
                             currentText = currentVal.ifEmpty { carKeyboardState.currentText }
                         )
                     }
@@ -416,6 +398,7 @@ fun BrowserScreen(
             }
 
             override fun onHideCustomView() {
+                showNativeAspectPicker = false
                 customVideoView = null
                 customViewCallback?.onCustomViewHidden()
                 customViewCallback = null
@@ -546,9 +529,9 @@ fun BrowserScreen(
         }
     }
 
-    // Auto-collapse native fullscreen floating pill after a short idle window
-    LaunchedEffect(customVideoView, showFullscreenPill, state.videoAspectMode) {
-        if (customVideoView != null && showFullscreenPill) {
+    // Auto-collapse native fullscreen floating pill after a short idle window (paused while picker is open)
+    LaunchedEffect(customVideoView, showFullscreenPill, showNativeAspectPicker, state.videoAspectMode) {
+        if (customVideoView != null && showFullscreenPill && !showNativeAspectPicker) {
             delay(4000L)
             showFullscreenPill = false
         }
@@ -560,7 +543,14 @@ fun BrowserScreen(
             carKeyboardState.isVisible -> {
                 carKeyboardState = CarKeyboardState()
             }
+            showFloatingMenu -> {
+                showFloatingMenu = false
+            }
+            showNativeAspectPicker -> {
+                showNativeAspectPicker = false
+            }
             customVideoView != null -> {
+                showNativeAspectPicker = false
                 customVideoView?.apply {
                     scaleX = 1f
                     scaleY = 1f
@@ -595,79 +585,8 @@ fun BrowserScreen(
             .background(ObsidianBase)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Auto-collapsible Automotive Browser Control Bar
-            AnimatedVisibility(
-                visible = !state.isNativeFullscreen && !state.isToolbarCollapsed && !state.isCinemaExpanded,
-                enter = slideInVertically { -it } + fadeIn(),
-                exit = slideOutVertically { -it } + fadeOut()
-            ) {
-                BrowserTopControls(
-                    urlText = urlBarText,
-                    canGoBack = state.canGoBack,
-                    canGoForward = state.canGoForward,
-                    isLoading = state.isLoading,
-                    isDesktopMode = state.isDesktopMode,
-                    isBookmarked = isBookmarked,
-                    isCinemaExpanded = state.isCinemaExpanded,
-                    videoAspectMode = state.videoAspectMode,
-                    isLandscapeLocked = isLandscapeLocked,
-                    isAdShieldEnabled = settings.adBlockerEnabled,
-                    blockedAdsCount = state.blockedAdsCount,
-                    onUrlChange = {
-                        isEditingUrl = true
-                        urlBarText = it
-                    },
-                    onSubmitUrl = {
-                        isEditingUrl = false
-                        keyboardController?.hide()
-                        onOpenUrl(urlBarText)
-                    },
-                    onBack = { webView.goBack() },
-                    onForward = { webView.goForward() },
-                    onReloadOrStop = {
-                        if (state.isLoading) webView.stopLoading() else webView.reload()
-                    },
-                    onHome = onNavigateHome,
-                    onBookmark = onToggleBookmark,
-                    onToggleDesktop = onToggleDesktopMode,
-                    onToggleLandscape = onToggleLandscape,
-                    onToggleExpandVideo = onToggleExpandVideo,
-                    onToggleFillMode = onToggleVideoFillMode,
-                    onToggleAdShield = onToggleAdShield,
-                    onOpenCarKeyboard = {
-                        if (carKeyboardState.isVisible) {
-                            carKeyboardState = CarKeyboardState()
-                        } else if (isEditingUrl) {
-                            keyboardController?.hide()
-                            carKeyboardState = CarKeyboardState(
-                                isVisible = true,
-                                fieldKind = CarKeyboardFieldKind.URL,
-                                currentText = urlBarText,
-                                target = CarKeyboardTarget.URL_BAR
-                            )
-                        } else {
-                            webView.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
-                            carKeyboardState = CarKeyboardState(
-                                isVisible = true,
-                                fieldKind = if (state.currentUrl.contains("challenge/pwd", ignoreCase = true)) {
-                                    CarKeyboardFieldKind.PASSWORD
-                                } else if (state.currentUrl.contains("accounts.google.com", ignoreCase = true)) {
-                                    CarKeyboardFieldKind.EMAIL
-                                } else {
-                                    CarKeyboardFieldKind.TEXT
-                                },
-                                currentText = "",
-                                target = CarKeyboardTarget.WEB_INPUT
-                            )
-                        }
-                    },
-                    isCarKeyboardOpen = carKeyboardState.isVisible,
-                    onCollapse = { onSetToolbarCollapsed(true) }
-                )
-            }
-
-            // Thin teal progress indicator during page loads
-            if (state.isLoading && !state.isNativeFullscreen) {
+            // Thin accent progress indicator during page loads (no bulky top bar or chip row)
+            if (state.isLoading && !state.isNativeFullscreen && !state.isCinemaExpanded) {
                 LinearProgressIndicator(
                     progress = { (state.progress / 100f).coerceIn(0f, 1f) },
                     color = TealPrimary,
@@ -678,7 +597,7 @@ fun BrowserScreen(
                 )
             }
 
-            // Main WebView viewport
+            // Full-bleed WebView viewport
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -719,30 +638,91 @@ fun BrowserScreen(
                 onSkipBy = onSkipVideoBy,
                 onToggleMute = onToggleVideoMute,
                 onCycleSpeed = onCycleVideoPlaybackRate,
-                onCycleAspect = onToggleVideoFillMode,
+                onSelectAspectMode = onSelectVideoAspectMode,
                 onToggleAdShield = onToggleAdShield,
                 onExit = onToggleExpandVideo
             )
         }
 
-        // Minimal floating restore pill when toolbar is collapsed (maximizes car display area!)
+        // Compact floating menu dot (top-left — clear of YouTube's top-right Settings gear)
         AnimatedVisibility(
-            visible = !state.isNativeFullscreen && state.isToolbarCollapsed && !state.isCinemaExpanded,
+            visible = !state.isNativeFullscreen && !state.isCinemaExpanded && !showFloatingMenu && !carKeyboardState.isVisible,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopEnd)
+                .align(Alignment.TopStart)
                 .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(12.dp)
+                .padding(10.dp)
         ) {
-            FloatingControlPill(
-                label = stringResource(R.string.browser_show_controls),
-                icon = Icons.Rounded.ExpandMore,
-                accent = TealPrimary,
-                onClick = { onSetToolbarCollapsed(false) },
-                testTag = "floating_expand_controls_button"
+            FloatingMenuDot(
+                blockedAdsCount = state.blockedAdsCount,
+                onClick = { showFloatingMenu = true }
             )
         }
+
+        // Expandable single-row address bar & tools popover (replaces permanent horizontal chip row)
+        BrowserFloatingMenuOverlay(
+            visible = showFloatingMenu && !state.isNativeFullscreen && !state.isCinemaExpanded,
+            urlText = urlBarText,
+            canGoBack = state.canGoBack,
+            canGoForward = state.canGoForward,
+            isLoading = state.isLoading,
+            isDesktopMode = state.isDesktopMode,
+            isBookmarked = isBookmarked,
+            isLandscapeLocked = isLandscapeLocked,
+            isAdShieldEnabled = settings.adBlockerEnabled,
+            blockedAdsCount = state.blockedAdsCount,
+            isCarKeyboardOpen = carKeyboardState.isVisible,
+            onUrlChange = {
+                isEditingUrl = true
+                urlBarText = it
+            },
+            onSubmitUrl = {
+                isEditingUrl = false
+                keyboardController?.hide()
+                onOpenUrl(urlBarText)
+            },
+            onBack = { webView.goBack() },
+            onForward = { webView.goForward() },
+            onReloadOrStop = {
+                if (state.isLoading) webView.stopLoading() else webView.reload()
+            },
+            onOpenKeyboard = {
+                if (isEditingUrl) {
+                    keyboardController?.hide()
+                    carKeyboardState = CarKeyboardState(
+                        isVisible = true,
+                        fieldKind = CarKeyboardFieldKind.URL,
+                        isFieldAttached = true,
+                        currentText = urlBarText,
+                        target = CarKeyboardTarget.URL_BAR
+                    )
+                } else {
+                    webView.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
+                    inspectAndBindWebInput(webView) { attached, kind, value ->
+                        carKeyboardState = CarKeyboardState(
+                            isVisible = true,
+                            fieldKind = kind,
+                            isFieldAttached = attached,
+                            currentText = value,
+                            isPasswordVisible = false,
+                            target = CarKeyboardTarget.WEB_INPUT
+                        )
+                    }
+                }
+            },
+            onOpenCarPlayer = onToggleExpandVideo,
+            onToggleAdShield = onToggleAdShield,
+            onToggleDesktop = onToggleDesktopMode,
+            onToggleLandscape = onToggleLandscape,
+            onToggleBookmark = onToggleBookmark,
+            onHome = onNavigateHome,
+            onDismiss = {
+                showFloatingMenu = false
+                isEditingUrl = false
+                keyboardController?.hide()
+            }
+        )
 
         // Native HTML5 Fullscreen Video Overlay (used by YouTube fullscreen button)
         if (customVideoView != null) {
@@ -804,61 +784,97 @@ fun BrowserScreen(
                         .clipToBounds()
                 )
 
+                // Dismiss picker when tapping anywhere outside the popup on the fullscreen video
+                if (showNativeAspectPicker) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) {
+                                showNativeAspectPicker = false
+                            }
+                            .testTag("native_fs_picker_dismiss_overlay")
+                    )
+                }
+
                 // Unobstructed middle-right edge pill (CenterEnd) — completely clear of YouTube's
                 // top-right Settings/quality gear, top-left title, and bottom scrub bar.
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalAlignment = Alignment.End,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(end = 10.dp)
                 ) {
-                    if (showFullscreenPill) {
-                        FloatingControlPill(
-                            label = stringResource(aspectLabelRes(state.videoAspectMode)),
-                            icon = Icons.Rounded.AspectRatio,
-                            accent = TealPrimary,
-                            onClick = {
+                    AnimatedVisibility(
+                        visible = showFullscreenPill && showNativeAspectPicker,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        VideoAspectPickerMenu(
+                            selectedMode = state.videoAspectMode,
+                            onSelectMode = { mode ->
+                                showNativeAspectPicker = false
                                 showFullscreenPill = true
-                                onToggleVideoFillMode()
-                            },
-                            testTag = "native_fs_aspect_button"
+                                onSelectVideoAspectMode(mode)
+                            }
                         )
-                        FloatingControlPill(
-                            label = stringResource(R.string.browser_exit_fullscreen),
-                            icon = Icons.Rounded.FullscreenExit,
-                            accent = AmberParked,
-                            onClick = {
-                                customVideoView?.apply {
-                                    scaleX = 1f
-                                    scaleY = 1f
+                    }
+
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        if (showFullscreenPill) {
+                            FloatingControlPill(
+                                label = stringResource(aspectModeLabelRes(state.videoAspectMode)),
+                                icon = Icons.Rounded.AspectRatio,
+                                accent = TealPrimary,
+                                onClick = {
+                                    showFullscreenPill = true
+                                    showNativeAspectPicker = !showNativeAspectPicker
+                                },
+                                testTag = "native_fs_aspect_button"
+                            )
+                            FloatingControlPill(
+                                label = stringResource(R.string.browser_exit_fullscreen),
+                                icon = Icons.Rounded.FullscreenExit,
+                                accent = AmberParked,
+                                onClick = {
+                                    showNativeAspectPicker = false
+                                    customVideoView?.apply {
+                                        scaleX = 1f
+                                        scaleY = 1f
+                                    }
+                                    val cb = customViewCallback
+                                    customVideoView = null
+                                    customViewCallback = null
+                                    cb?.onCustomViewHidden()
+                                    webView.evaluateJavascript(UrlUtils.buildClearAspectScript(), null)
+                                    onNativeFullscreenChanged(false)
+                                },
+                                testTag = "native_fs_exit_button"
+                            )
+                        } else {
+                            Surface(
+                                color = ObsidianBase.copy(alpha = 0.62f),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { showFullscreenPill = true }
+                                    .testTag("native_fs_restore_pill")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AspectRatio,
+                                        contentDescription = stringResource(aspectModeLabelRes(state.videoAspectMode)),
+                                        tint = TealPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
                                 }
-                                val cb = customViewCallback
-                                customVideoView = null
-                                customViewCallback = null
-                                cb?.onCustomViewHidden()
-                                webView.evaluateJavascript(UrlUtils.buildClearAspectScript(), null)
-                                onNativeFullscreenChanged(false)
-                            },
-                            testTag = "native_fs_exit_button"
-                        )
-                    } else {
-                        Surface(
-                            color = ObsidianBase.copy(alpha = 0.62f),
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable { showFullscreenPill = true }
-                                .testTag("native_fs_restore_pill")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AspectRatio,
-                                    contentDescription = stringResource(aspectLabelRes(state.videoAspectMode)),
-                                    tint = TealPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
                             }
                         }
                     }
@@ -894,6 +910,15 @@ fun BrowserScreen(
                         webView.evaluateJavascript(WebInputBridge.buildSubmitInputScript(), null)
                     }
                 },
+                onRescanField = {
+                    inspectAndBindWebInput(webView) { attached, kind, value ->
+                        carKeyboardState = carKeyboardState.copy(
+                            isFieldAttached = attached,
+                            fieldKind = kind,
+                            currentText = if (attached) value else carKeyboardState.currentText
+                        )
+                    }
+                },
                 onTogglePasswordVisibility = {
                     carKeyboardState = carKeyboardState.copy(
                         isPasswordVisible = !carKeyboardState.isPasswordVisible
@@ -918,17 +943,52 @@ fun BrowserScreen(
     }
 }
 
+private fun inspectAndBindWebInput(
+    webView: WebView,
+    onResult: (attached: Boolean, kind: CarKeyboardFieldKind, value: String) -> Unit
+) {
+    webView.evaluateJavascript(WebInputBridge.buildInspectAndBindActiveScript()) { raw ->
+        if (raw.isNullOrBlank() || raw == "null") {
+            onResult(false, CarKeyboardFieldKind.TEXT, "")
+            return@evaluateJavascript
+        }
+        val parsed = runCatching {
+            val unwrapped = when (val token = JSONTokener(raw).nextValue()) {
+                is String -> JSONObject(token)
+                is JSONObject -> token
+                else -> null
+            }
+            if (unwrapped != null) {
+                Triple(
+                    unwrapped.optBoolean("attached", false),
+                    CarKeyboardFieldKind.fromRaw(unwrapped.optString("kind", "text")),
+                    unwrapped.optString("value", "")
+                )
+            } else {
+                null
+            }
+        }.getOrNull()
+        if (parsed != null) {
+            onResult(parsed.first, parsed.second, parsed.third)
+        } else {
+            onResult(false, CarKeyboardFieldKind.TEXT, "")
+        }
+    }
+}
+
 private fun requestSystemKeyboard(webView: WebView) {
     webView.post {
         webView.isFocusable = true
         webView.isFocusableInTouchMode = true
         webView.requestFocus(View.FOCUS_DOWN)
         val imm = webView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.restartInput(webView)
         imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
     }
     webView.postDelayed({
         webView.requestFocus(View.FOCUS_DOWN)
         val imm = webView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.restartInput(webView)
         imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
     }, 180L)
 }
@@ -962,264 +1022,9 @@ private fun pollMediaState(
     }
 }
 
-private fun aspectLabelRes(mode: VideoAspectMode): Int = when (mode) {
-    VideoAspectMode.FIT -> R.string.browser_aspect_fit
-    VideoAspectMode.FILL -> R.string.browser_aspect_fill
-    VideoAspectMode.ZOOM -> R.string.browser_aspect_zoom
-    VideoAspectMode.MAX -> R.string.browser_aspect_max
-}
 
-@Composable
-private fun BrowserTopControls(
-    urlText: String,
-    canGoBack: Boolean,
-    canGoForward: Boolean,
-    isLoading: Boolean,
-    isDesktopMode: Boolean,
-    isBookmarked: Boolean,
-    isCinemaExpanded: Boolean,
-    videoAspectMode: VideoAspectMode,
-    isLandscapeLocked: Boolean,
-    isAdShieldEnabled: Boolean,
-    blockedAdsCount: Int,
-    onUrlChange: (String) -> Unit,
-    onSubmitUrl: () -> Unit,
-    onBack: () -> Unit,
-    onForward: () -> Unit,
-    onReloadOrStop: () -> Unit,
-    onHome: () -> Unit,
-    onBookmark: () -> Unit,
-    onToggleDesktop: () -> Unit,
-    onToggleLandscape: () -> Unit,
-    onToggleExpandVideo: () -> Unit,
-    onToggleFillMode: () -> Unit,
-    onToggleAdShield: () -> Unit,
-    onOpenCarKeyboard: () -> Unit,
-    isCarKeyboardOpen: Boolean,
-    onCollapse: () -> Unit
-) {
-    Surface(
-        color = ConsoleSurface,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    enabled = canGoBack,
-                    modifier = Modifier.testTag("browser_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.browser_back),
-                        tint = if (canGoBack) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                    )
-                }
 
-                IconButton(
-                    onClick = onForward,
-                    enabled = canGoForward,
-                    modifier = Modifier.testTag("browser_forward_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = stringResource(R.string.browser_forward),
-                        tint = if (canGoForward) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                    )
-                }
 
-                // Minimal borderless pill address bar
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                        .clip(CircleShape)
-                        .background(ConsoleSurfaceHigh)
-                        .padding(horizontal = 16.dp)
-                ) {
-                    BasicTextField(
-                        value = urlText,
-                        onValueChange = onUrlChange,
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        cursorBrush = SolidColor(TealPrimary),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { onSubmitUrl() }),
-                        decorationBox = { inner ->
-                            if (urlText.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.browser_url_hint),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            inner()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("browser_url_input")
-                    )
-                }
-
-                IconButton(
-                    onClick = onReloadOrStop,
-                    modifier = Modifier.testTag("browser_reload_button")
-                ) {
-                    Icon(
-                        imageVector = if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
-                        contentDescription = stringResource(
-                            if (isLoading) R.string.browser_stop else R.string.browser_reload
-                        ),
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                IconButton(
-                    onClick = onCollapse,
-                    modifier = Modifier.testTag("browser_collapse_bar_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ExpandLess,
-                        contentDescription = stringResource(R.string.browser_hide_controls),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
-            ) {
-                ToolbarChip(
-                    label = when {
-                        !isAdShieldEnabled -> stringResource(R.string.browser_shield_off)
-                        blockedAdsCount > 0 -> "${stringResource(R.string.browser_shield_on)} · $blockedAdsCount"
-                        else -> stringResource(R.string.browser_shield_on)
-                    },
-                    icon = Icons.Rounded.Shield,
-                    isActive = isAdShieldEnabled,
-                    onClick = onToggleAdShield,
-                    testTag = "browser_shield_chip"
-                )
-                ToolbarChip(
-                    label = stringResource(
-                        if (isCinemaExpanded) R.string.browser_exit_fullscreen else R.string.browser_fullscreen_video
-                    ),
-                    icon = if (isCinemaExpanded) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                    isActive = isCinemaExpanded,
-                    onClick = onToggleExpandVideo,
-                    testTag = "browser_expand_video_chip"
-                )
-                ToolbarChip(
-                    label = stringResource(
-                        if (isDesktopMode) R.string.browser_desktop_on else R.string.browser_mobile_on
-                    ),
-                    icon = if (isDesktopMode) Icons.Rounded.Computer else Icons.Rounded.Smartphone,
-                    isActive = isDesktopMode,
-                    onClick = onToggleDesktop,
-                    testTag = "browser_desktop_chip"
-                )
-                ToolbarChip(
-                    label = stringResource(
-                        if (isLandscapeLocked) R.string.browser_rotate_landscape else R.string.browser_rotate_portrait
-                    ),
-                    icon = Icons.Rounded.ScreenRotation,
-                    isActive = isLandscapeLocked,
-                    onClick = onToggleLandscape,
-                    testTag = "browser_rotate_chip"
-                )
-                if (isCinemaExpanded) {
-                    ToolbarChip(
-                        label = stringResource(aspectLabelRes(videoAspectMode)),
-                        icon = Icons.Rounded.AspectRatio,
-                        isActive = videoAspectMode != VideoAspectMode.FIT,
-                        onClick = onToggleFillMode,
-                        testTag = "browser_aspect_chip"
-                    )
-                }
-                ToolbarChip(
-                    label = stringResource(R.string.browser_keyboard),
-                    icon = Icons.Rounded.Keyboard,
-                    isActive = isCarKeyboardOpen,
-                    onClick = onOpenCarKeyboard,
-                    testTag = "browser_keyboard_chip"
-                )
-                ToolbarChip(
-                    label = stringResource(
-                        if (isBookmarked) R.string.browser_bookmarked else R.string.browser_bookmark
-                    ),
-                    icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                    isActive = isBookmarked,
-                    onClick = onBookmark,
-                    testTag = "browser_bookmark_chip"
-                )
-                ToolbarChip(
-                    label = stringResource(R.string.browser_home),
-                    icon = Icons.Rounded.Home,
-                    isActive = false,
-                    onClick = onHome,
-                    testTag = "browser_home_chip"
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolbarChip(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    isActive: Boolean,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    Surface(
-        color = if (isActive) TealContainer else ConsoleSurfaceHigh,
-        shape = CircleShape,
-        modifier = Modifier
-            .height(48.dp)
-            .clip(CircleShape)
-            .clickable(onClick = onClick)
-            .testTag(testTag)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 14.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (isActive) TealPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (isActive) TealPrimary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
 
 @Composable
 private fun FloatingControlPill(
