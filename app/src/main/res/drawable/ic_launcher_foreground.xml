@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_parkplay_foreground_1798247672803"
+        android:drawable="@drawable/ic_krypticplay_fg_1798254875906"
         android:gravity="center" />
 </layer-list>

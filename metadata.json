@@ -1,5 +1,5 @@
 {
-  "name": "ParkPlay",
+  "name": "krypticplay",
   "description": "Automotive-inspired full-screen parked video browser for in-car infotainment screens with quick media bookmarks, desktop mode, and screen-awake controls.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
