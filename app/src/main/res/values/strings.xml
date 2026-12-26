@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">krypticplay</string>
+    <string name="app_name">KrypticPlay</string>
 
     <!-- Navigation -->
     <string name="nav_home">Home</string>
@@ -9,18 +9,21 @@
     <!-- Safety Gate -->
     <string name="parked_badge">Parked</string>
     <string name="safety_title">Parked only</string>
-    <string name="safety_body">Use krypticplay only when safely parked with the handbrake engaged.</string>
+    <string name="safety_body">Use KrypticPlay only when safely parked with the handbrake engaged.</string>
     <string name="safety_confirm">I\'m parked</string>
 
     <!-- Home / Cockpit -->
     <string name="hero_kicker">Media Browser</string>
     <string name="hero_title">Watch while parked</string>
-    <string name="hero_subtitle">Full-screen YouTube &amp; web video.</string>
+    <string name="hero_subtitle">Full-screen streaming &amp; web video.</string>
     <string name="search_placeholder">Search Google or enter URL</string>
     <string name="resume_last">Resume</string>
     <string name="resume_subtitle">Return to active session</string>
     <string name="home_apps_title">Streaming apps</string>
     <string name="home_long_press_hint">Long-press any app to edit or remove</string>
+    <string name="hero_youtube_title">YouTube</string>
+    <string name="hero_youtube_subtitle">Watch Explore &amp; HD video while parked</string>
+    <string name="hero_watch_cta">Watch</string>
 
     <!-- Browser -->
     <string name="browser_url_hint">Search Google or enter URL</string>
@@ -31,6 +34,7 @@
     <string name="browser_home">Home</string>
     <string name="browser_drm_notice">If playback is blocked here, this site requires DRM not supported in WebView.</string>
     <string name="browser_loading_page">Loading page…</string>
+    <string name="browser_opening_site">Opening %1$s…</string>
     <string name="browser_bookmark">Bookmark page</string>
     <string name="browser_bookmarked">Remove bookmark</string>
     <string name="browser_desktop_on">Desktop</string>
@@ -100,7 +104,7 @@
     <string name="empty_bookmarks_title">No matching bookmarks</string>
     <string name="empty_bookmarks_body">Tap + to add your favorite YouTube channel or video site.</string>
     <string name="empty_history_title">Watch history is empty</string>
-    <string name="empty_history_body">Pages and videos you visit in krypticplay will appear here for quick replay.</string>
+    <string name="empty_history_body">Pages and videos you visit in KrypticPlay will appear here for quick replay.</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>
@@ -111,7 +115,7 @@
     <string name="setting_auto_landscape_desc">Rotate to widescreen when video enters fullscreen</string>
     <string name="setting_desktop_mode">Desktop site by default</string>
     <string name="setting_desktop_mode_desc">Request full desktop controls &amp; HD web player</string>
-    <string name="setting_block_redirects">Keep links inside krypticplay</string>
+    <string name="setting_block_redirects">Keep links inside KrypticPlay</string>
     <string name="setting_block_redirects_desc">Stop YouTube from jumping to external apps or ads</string>
     <string name="setting_auto_hide_bar">Auto-collapse player bar</string>
     <string name="setting_auto_hide_bar_desc">Maximize screen area while watching videos</string>
@@ -137,7 +141,7 @@
     <!-- Car Setup Guide & Diagnostics -->
     <string name="guide_title">Android Auto Setup &amp; Diagnostics</string>
     <string name="guide_subtitle">Tata Altroz Creative AMT • Native Parked Mode</string>
-    <string name="guide_note">Personal sideload build: krypticplay uses Android 15+ native parked-app mode (CAR_LAUNCHER + appCategory=\"game\"), matching AABrowser so it opens directly full screen on touch head units. Do not publish this build publicly to Google Play.</string>
+    <string name="guide_note">Personal sideload build: KrypticPlay uses Android 15+ native parked-app mode (CAR_LAUNCHER + appCategory=\"game\"), matching AABrowser so it opens directly full screen on touch head units. Do not publish this build publicly to Google Play.</string>
     <string name="guide_checks_title">Live checks</string>
     <string name="guide_check_aa_installed">Android Auto app</string>
     <string name="guide_check_aa_missing">Not detected</string>
@@ -158,17 +162,17 @@
     <string name="guide_action_battery">App battery</string>
     <string name="guide_action_refresh">Refresh</string>
     <string name="guide_aa_unavailable">Android Auto is not installed on this device</string>
-    <string name="guide_checklist_title">Steps to make krypticplay appear</string>
+    <string name="guide_checklist_title">Steps to make KrypticPlay appear</string>
     <string name="guide_step_1_title">1. Enable Unknown sources in Android Auto</string>
     <string name="guide_step_1_body">Open Android Auto settings, tap Version 10 times to unlock Developer settings, then check Unknown sources.</string>
     <string name="guide_step_2_title">2. Refresh Android Auto launcher cache</string>
-    <string name="guide_step_2_body">Tap App info above → Force stop → Storage → Clear cache, then open krypticplay once and check Customize launcher (and Hidden Apps).</string>
+    <string name="guide_step_2_body">Tap App info above → Force stop → Storage → Clear cache, then open KrypticPlay once and check Customize launcher (and Hidden Apps).</string>
     <string name="guide_step_3_title">3. Altroz 10.25\" left sidebar note</string>
-    <string name="guide_step_3_body">The Home / Volume / Back sidebar on the left edge is drawn by Tata\'s Harman infotainment firmware, so no app can hide it directly. krypticplay hides all app rails and fills 100% of the Android Auto area; newer Tata firmware updates widen this area further.</string>
+    <string name="guide_step_3_body">The Home / Volume / Back sidebar on the left edge is drawn by Tata\'s Harman infotainment firmware, so no app can hide it directly. KrypticPlay hides all app rails and fills 100% of the Android Auto area; newer Tata firmware updates widen this area further.</string>
     <string name="guide_step_4_title">4. Optional fallback (AI Box)</string>
-    <string name="guide_step_4_body">If an Android Auto update filters sideloaded parked apps, a wireless Android AI Box (e.g., Carlinkit / Ottocast) runs krypticplay directly on the Altroz USB port.</string>
+    <string name="guide_step_4_body">If an Android Auto update filters sideloaded parked apps, a wireless Android AI Box (e.g., Carlinkit / Ottocast) runs KrypticPlay directly on the Altroz USB port.</string>
     <string name="guide_step_5_title">5. Locked-phone touch &amp; playback fix</string>
-    <string name="guide_step_5_body">On your phone, enable Start Android Auto while locked, set Screen saver to Never, set krypticplay and Android Auto battery to Unrestricted, and optionally add your car Bluetooth under Extended Unlock / Smart Lock.</string>
+    <string name="guide_step_5_body">On your phone, enable Start Android Auto while locked, set Screen saver to Never, set KrypticPlay and Android Auto battery to Unrestricted, and optionally add your car Bluetooth under Extended Unlock / Smart Lock.</string>
 
     <!-- Local Videos & MKV/4K Player -->
     <string name="videos_title">Videos</string>

@@ -99,7 +99,13 @@ class MainActivity : ComponentActivity() {
         val appContainer = (application as ParkPlayApp).container
         val factory = ParkPlayViewModel.Factory(
             repository = appContainer.repository,
-            settingsRepository = appContainer.settingsRepository
+            settingsRepository = appContainer.settingsRepository,
+            isYouTubeSignedIn = {
+                val cookies = runCatching {
+                    android.webkit.CookieManager.getInstance().getCookie("https://m.youtube.com")
+                }.getOrNull().orEmpty()
+                cookies.contains("SAPISID=") || cookies.contains("LOGIN_INFO=") || cookies.contains("SID=")
+            }
         )
 
         val localMediaFactory = LocalMediaViewModel.Factory(repository = appContainer.repository)
@@ -394,6 +400,7 @@ private fun ParkPlayRoot(
                                 onToggleBookmark = { viewModel.toggleBookmarkCurrentPage() },
                                 onNativeFullscreenChanged = { viewModel.onNativeFullscreenChanged(it) },
                                 onPageStarted = { viewModel.onPageStarted(it) },
+                                onPageCommitVisible = { viewModel.onPageCommitVisible(it) },
                                 onProgressChanged = { viewModel.onProgressChanged(it) },
                                 onNavigationStateChanged = { back, fwd ->
                                     viewModel.onNavigationStateChanged(back, fwd)
@@ -474,7 +481,8 @@ private fun ParkPlayRoot(
                                         onClearCache = { viewModel.sendBrowserCommand(BrowserCommand.ClearCache) },
                                         onClearCookies = { viewModel.sendBrowserCommand(BrowserCommand.ClearCookies) },
                                         onClearHistory = { viewModel.clearHistory(historyClearedMsg) },
-                                        onShowSafetyNotice = { viewModel.showSafetyNoticeAgain() }
+                                        onShowSafetyNotice = { viewModel.showSafetyNoticeAgain() },
+                                        onNavigateHome = { viewModel.navigateTo(AppDestination.HOME) }
                                     )
                                 }
                             }

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "krypticplay"
+rootProject.name = "KrypticPlay"
 
 include(":app")

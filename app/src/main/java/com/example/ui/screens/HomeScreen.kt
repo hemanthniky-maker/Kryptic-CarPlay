@@ -60,6 +60,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -69,6 +71,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.BookmarkCategory
 import com.example.data.BookmarkEntity
@@ -136,6 +140,7 @@ fun HomeScreen(
                 ) {
                     KrypticBrandLockup(
                         symbolSize = 34.dp,
+                        onClick = { /* already on Home */ },
                         modifier = Modifier.weight(1f)
                     )
                     ParkedBadgePill()
@@ -224,16 +229,15 @@ fun HomeScreen(
                 )
             }
 
-            // Single contextual Resume card — visible ONLY when a session is active
-            if (hasActiveSession) {
-                item {
-                    ActiveSessionResumeCard(
-                        title = activeSessionTitle?.ifBlank { UrlUtils.extractHost(activeSessionUrl!!) }
-                            ?: UrlUtils.extractHost(activeSessionUrl!!),
-                        host = UrlUtils.extractHost(activeSessionUrl!!),
-                        onClick = onResumeActive
-                    )
-                }
+            // Text + Resume hero card (no YouTube branding)
+            item {
+                CockpitHeroCard(
+                    hasActiveSession = hasActiveSession,
+                    activeTitle = activeSessionTitle?.ifBlank {
+                        activeSessionUrl?.let { UrlUtils.extractHost(it) }
+                    },
+                    onResume = onResumeActive
+                )
             }
 
             // Equal streaming apps grid header
@@ -284,62 +288,142 @@ fun HomeScreen(
 }
 
 @Composable
-private fun ActiveSessionResumeCard(
-    title: String,
-    host: String,
-    onClick: () -> Unit
+private fun CockpitHeroCard(
+    hasActiveSession: Boolean,
+    activeTitle: String?,
+    onResume: () -> Unit
 ) {
     Surface(
-        color = TealContainer,
-        shape = RoundedCornerShape(24.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick)
-            .testTag("hero_resume_last_button")
+        color = ConsoleSurface,
+        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            TealContainer.copy(alpha = 0.85f),
+                            ConsoleSurfaceHigh,
+                            ConsoleSurface
+                        )
+                    )
+                )
+                .padding(horizontal = 22.dp, vertical = 22.dp)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(TealPrimary)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = stringResource(R.string.resume_last),
-                    tint = ObsidianBase,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${stringResource(R.string.resume_last)} · $title",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = stringResource(R.string.hero_kicker).uppercase(),
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    letterSpacing = 1.2.sp,
+                    color = TealPrimary
                 )
                 Text(
-                    text = host,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TealPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = stringResource(R.string.hero_title),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
+                Text(
+                    text = stringResource(R.string.hero_subtitle),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (hasActiveSession) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        color = TealPrimary,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onResume)
+                            .testTag("hero_resume_last_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = stringResource(R.string.resume_last),
+                                tint = ObsidianBase,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = if (!activeTitle.isNullOrBlank()) {
+                                    "${stringResource(R.string.resume_last)} · $activeTitle"
+                                } else {
+                                    stringResource(R.string.resume_last)
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = ObsidianBase,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun SiteFaviconBadge(
+    siteUrl: String,
+    label: String,
+    accentColor: Color,
+    fallbackIcon: ImageVector,
+    badgeSize: androidx.compose.ui.unit.Dp,
+    iconSize: androidx.compose.ui.unit.Dp
+) {
+    val context = LocalContext.current
+    val faviconUrl = remember(siteUrl) { UrlUtils.faviconUrl(siteUrl) }
+    val fallbackBox: @Composable () -> Unit = {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(accentColor.copy(alpha = 0.22f))
+        ) {
             Icon(
-                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                contentDescription = null,
-                tint = TealPrimary
+                imageVector = fallbackIcon,
+                contentDescription = label,
+                tint = accentColor,
+                modifier = Modifier.size(iconSize)
             )
         }
+    }
+
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(badgeSize)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+    ) {
+        SubcomposeAsyncImage(
+            model = ImageRequest.Builder(context)
+                .data(faviconUrl)
+                .crossfade(true)
+                .build(),
+            contentDescription = label,
+            contentScale = ContentScale.Fit,
+            loading = { fallbackBox() },
+            error = { fallbackBox() },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(8.dp)
+                .clip(RoundedCornerShape(10.dp))
+        )
     }
 }
 
@@ -384,30 +468,14 @@ private fun EqualAppTile(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.fillMaxSize()
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(accentColor.copy(alpha = 0.20f))
-                ) {
-                    if (monogram != null) {
-                        Text(
-                            text = monogram,
-                            color = accentColor,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1
-                        )
-                    } else {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = bookmark.title,
-                            tint = accentColor,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-                }
+                SiteFaviconBadge(
+                    siteUrl = bookmark.url,
+                    label = bookmark.title,
+                    accentColor = accentColor,
+                    fallbackIcon = icon,
+                    badgeSize = 54.dp,
+                    iconSize = 28.dp
+                )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = bookmark.title,

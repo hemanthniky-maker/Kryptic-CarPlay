@@ -88,6 +88,7 @@ fun SettingsScreen(
     onClearCookies: () -> Unit,
     onClearHistory: () -> Unit,
     onShowSafetyNotice: () -> Unit,
+    onNavigateHome: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showClearHistoryDialog by remember { mutableStateOf(false) }
@@ -123,7 +124,8 @@ fun SettingsScreen(
                 )
                 KrypticBrandLockup(
                     symbolSize = 24.dp,
-                    fontSize = 18.sp
+                    fontSize = 18.sp,
+                    onClick = onNavigateHome
                 )
             }
         }

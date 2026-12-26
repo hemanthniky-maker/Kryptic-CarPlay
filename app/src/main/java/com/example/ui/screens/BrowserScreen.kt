@@ -145,6 +145,7 @@ fun BrowserScreen(
     onToggleBookmark: () -> Unit,
     onNativeFullscreenChanged: (Boolean) -> Unit,
     onPageStarted: (String) -> Unit,
+    onPageCommitVisible: (String) -> Unit = {},
     onProgressChanged: (Int) -> Unit,
     onNavigationStateChanged: (Boolean, Boolean) -> Unit,
     onPageFinished: (String, String, Boolean, Boolean) -> Unit,
@@ -190,6 +191,7 @@ fun BrowserScreen(
     // Transient built-in Car Touch Keyboard & floating menu state
     var carKeyboardState by remember { mutableStateOf(CarKeyboardState()) }
     var showFloatingMenu by remember { mutableStateOf(false) }
+    val pendingClearHistory = remember { AtomicBoolean(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     // Retain single WebView instance across recompositions & tab switches
@@ -207,8 +209,8 @@ fun BrowserScreen(
                 javaScriptEnabled = true
                 domStorageEnabled = true
                 mediaPlaybackRequiresUserGesture = false
-                loadWithOverviewMode = true
-                useWideViewPort = true
+                loadWithOverviewMode = state.isDesktopMode
+                useWideViewPort = state.isDesktopMode
                 builtInZoomControls = true
                 displayZoomControls = false
                 setSupportZoom(true)
@@ -296,6 +298,16 @@ fun BrowserScreen(
                         )
                     }
                 }
+            },
+            onSearchSubmitted = {
+                mainHandler.post {
+                    hideSystemKeyboard(webView)
+                    keyboardController?.hide()
+                    webView.clearFocus()
+                    if (carKeyboardState.isVisible) {
+                        carKeyboardState = CarKeyboardState()
+                    }
+                }
             }
         )
         webView.addJavascriptInterface(jsBridge, WebInputBridge.JS_INTERFACE_NAME)
@@ -346,9 +358,22 @@ fun BrowserScreen(
                 }
             }
 
+            override fun onPageCommitVisible(view: WebView?, url: String?) {
+                super.onPageCommitVisible(view, url)
+                if (view != null && pendingClearHistory.get()) {
+                    view.clearHistory()
+                }
+                if (!url.isNullOrBlank()) {
+                    onPageCommitVisible(url)
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (view != null && !url.isNullOrBlank()) {
+                    if (pendingClearHistory.compareAndSet(true, false)) {
+                        view.clearHistory()
+                    }
                     view.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
                     if (latestAdShieldEnabled.get()) {
                         view.evaluateJavascript(AdBlocker.buildCosmeticAndSkipScript(), null)
@@ -367,6 +392,20 @@ fun BrowserScreen(
             override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                 super.doUpdateVisitedHistory(view, url, isReload)
                 view?.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
+                if (view != null && !url.isNullOrBlank() && UrlUtils.isSearchResultsUrl(url)) {
+                    mainHandler.post {
+                        view.evaluateJavascript(
+                            "if(document.activeElement&&document.activeElement.blur){document.activeElement.blur();}",
+                            null
+                        )
+                        hideSystemKeyboard(view)
+                        keyboardController?.hide()
+                        view.clearFocus()
+                        if (carKeyboardState.isVisible) {
+                            carKeyboardState = CarKeyboardState()
+                        }
+                    }
+                }
             }
 
             override fun onReceivedError(
@@ -467,6 +506,10 @@ fun BrowserScreen(
             when (command) {
                 is BrowserCommand.LoadUrl -> {
                     if (command.url.isNotBlank() && webView.url != command.url) {
+                        if (command.clearHistory) {
+                            pendingClearHistory.set(true)
+                        }
+                        webView.stopLoading()
                         webView.loadUrl(command.url)
                     }
                 }
@@ -475,6 +518,8 @@ fun BrowserScreen(
                 BrowserCommand.Reload -> webView.reload()
                 BrowserCommand.Stop -> webView.stopLoading()
                 is BrowserCommand.SetDesktopMode -> {
+                    webView.settings.useWideViewPort = command.enabled
+                    webView.settings.loadWithOverviewMode = command.enabled
                     webView.settings.userAgentString = if (command.enabled) {
                         UrlUtils.DESKTOP_USER_AGENT
                     } else {
@@ -606,7 +651,7 @@ fun BrowserScreen(
             state.isCinemaExpanded -> {
                 onToggleExpandVideo()
             }
-            webView.canGoBack() -> {
+            !pendingClearHistory.get() && canGoBackWithinSameSite(webView) -> {
                 webView.goBack()
             }
             else -> {
@@ -674,7 +719,11 @@ fun BrowserScreen(
                         }
                         IconButton(
                             onClick = {
-                                if (webView.canGoBack()) webView.goBack() else onNavigateHome()
+                                if (!pendingClearHistory.get() && canGoBackWithinSameSite(webView)) {
+                                    webView.goBack()
+                                } else {
+                                    onNavigateHome()
+                                }
                             },
                             modifier = Modifier.testTag("browser_bar_back_button")
                         ) {
@@ -800,8 +849,34 @@ fun BrowserScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Subtle loading badge so pages never look stuck on a blank black screen
-                if (state.isLoading && state.progress < 35 && state.errorMessage == null) {
+                // Opaque site-switch curtain so stale YouTube frames never bleed behind a newly tapped site
+                if (state.isSwitchingSite && state.errorMessage == null) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(ObsidianBase)
+                            .testTag("browser_site_switch_overlay")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = TealPrimary,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(34.dp)
+                            )
+                            Text(
+                                text = state.currentUrl.takeIf { it.isNotBlank() }
+                                    ?.let { stringResource(R.string.browser_opening_site, UrlUtils.extractHost(it)) }
+                                    ?: stringResource(R.string.browser_loading_page),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                } else if (state.isLoading && state.progress < 35 && state.errorMessage == null) {
                     Surface(
                         color = ObsidianBase.copy(alpha = 0.85f),
                         shape = CircleShape,
@@ -1203,6 +1278,29 @@ private fun requestSystemKeyboard(webView: WebView) {
         imm?.restartInput(webView)
         imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
     }, 180L)
+}
+
+private fun canGoBackWithinSameSite(webView: WebView): Boolean {
+    if (!webView.canGoBack()) return false
+    val list = webView.copyBackForwardList()
+    val prevIndex = list.currentIndex - 1
+    if (prevIndex < 0) return false
+    val currentUrl = webView.url ?: list.currentItem?.url.orEmpty()
+    val prevUrl = list.getItemAtIndex(prevIndex)?.url.orEmpty()
+    if (currentUrl.isBlank() || prevUrl.isBlank()) return false
+    val currentHost = UrlUtils.extractHost(currentUrl)
+    val prevHost = UrlUtils.extractHost(prevUrl)
+    return currentHost.equals(prevHost, ignoreCase = true) ||
+        currentHost.endsWith(".$prevHost", ignoreCase = true) ||
+        prevHost.endsWith(".$currentHost", ignoreCase = true)
+}
+
+private fun hideSystemKeyboard(webView: WebView) {
+    val imm = webView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.hideSoftInputFromWindow(webView.windowToken, 0)
+    webView.postDelayed({
+        imm?.hideSoftInputFromWindow(webView.windowToken, 0)
+    }, 80L)
 }
 
 private fun pollMediaState(

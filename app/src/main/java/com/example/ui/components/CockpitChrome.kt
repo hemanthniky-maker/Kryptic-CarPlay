@@ -188,8 +188,17 @@ fun ParkPlayNavRail(
                     .union(WindowInsets.displayCutout)
             ),
         header = {
-            Spacer(modifier = Modifier.height(8.dp))
-            ParkPlayBrandIcon(size = 36.dp)
+            Spacer(modifier = Modifier.height(6.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable { onSelect(AppDestination.HOME) }
+                    .testTag("nav_rail_brand_home")
+            ) {
+                ParkPlayBrandIcon(size = 36.dp)
+            }
         }
     ) {
         Spacer(modifier = Modifier.weight(1f))
@@ -249,23 +258,33 @@ fun ParkPlayBrandIcon(
 }
 
 /**
- * Borderless krypticplay symbol paired with the geometric Oxanium wordmark.
+ * Borderless KrypticPlay symbol paired with the geometric wordmark.
  */
 @Composable
 fun KrypticBrandLockup(
     symbolSize: Dp = 34.dp,
     fontSize: TextUnit = 26.sp,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val clickModifier = if (onClick != null) {
+        Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp, horizontal = 4.dp)
+            .testTag("brand_logo_home_button")
+    } else {
+        Modifier
+    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = modifier
+        modifier = modifier.then(clickModifier)
     ) {
         ParkPlayBrandIcon(size = symbolSize)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "kryptic",
+                text = "Kryptic",
                 fontFamily = NunitoSansFontFamily,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = fontSize,
@@ -274,7 +293,7 @@ fun KrypticBrandLockup(
                 maxLines = 1
             )
             Text(
-                text = "play",
+                text = "Play",
                 fontFamily = NunitoSansFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = fontSize,

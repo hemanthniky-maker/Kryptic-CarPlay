@@ -44,7 +44,8 @@ data class CarKeyboardState(
  */
 class KrypticKeyboardJsBridge(
     private val onInputFocused: (kind: CarKeyboardFieldKind, currentValue: String) -> Unit,
-    private val onInputTypeChanged: (kind: CarKeyboardFieldKind, currentValue: String) -> Unit
+    private val onInputTypeChanged: (kind: CarKeyboardFieldKind, currentValue: String) -> Unit,
+    private val onSearchSubmitted: () -> Unit = {}
 ) {
     @JavascriptInterface
     fun notifyInputFocused(rawKind: String?, currentValue: String?) {
@@ -56,6 +57,11 @@ class KrypticKeyboardJsBridge(
     fun notifyInputTypeChanged(rawKind: String?, currentValue: String?) {
         val kind = CarKeyboardFieldKind.fromRaw(rawKind)
         onInputTypeChanged(kind, currentValue ?: "")
+    }
+
+    @JavascriptInterface
+    fun notifySearchSubmitted() {
+        onSearchSubmitted()
     }
 }
 
@@ -247,12 +253,40 @@ object WebInputBridge {
                 }
             }
 
+            function dismissKeyboardAfterSubmit(el) {
+                try {
+                    if (el && typeof el.blur === 'function') el.blur();
+                    if (document.activeElement && typeof document.activeElement.blur === 'function') {
+                        document.activeElement.blur();
+                    }
+                } catch (e) {}
+                try {
+                    window.$JS_INTERFACE_NAME.notifySearchSubmitted();
+                } catch (e) {}
+            }
+
+            function handleSearchSubmit(ev) {
+                dismissKeyboardAfterSubmit(ev.target);
+            }
+
+            function handleEnterKey(ev) {
+                if (ev.key === 'Enter' || ev.keyCode === 13) {
+                    var target = ev.target;
+                    var kind = __kClassify(target);
+                    if (kind === 'search' || (target && target.form)) {
+                        setTimeout(function() { dismissKeyboardAfterSubmit(target); }, 60);
+                    }
+                }
+            }
+
             function attachDocListeners(doc) {
                 if (!doc || doc.__krypticListenersAttached) return;
                 doc.__krypticListenersAttached = true;
                 doc.addEventListener('focusin', handleUserFocus, true);
                 doc.addEventListener('pointerup', handleUserFocus, true);
                 doc.addEventListener('click', handleUserFocus, true);
+                doc.addEventListener('submit', handleSearchSubmit, true);
+                doc.addEventListener('keydown', handleEnterKey, true);
             }
 
             attachDocListeners(document);

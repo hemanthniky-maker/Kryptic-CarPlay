@@ -22,6 +22,7 @@ enum class VideoAspectMode {
 object UrlUtils {
 
     const val YOUTUBE_MOBILE_URL = "https://m.youtube.com"
+    const val YOUTUBE_EXPLORE_URL = "https://m.youtube.com/feed/explore"
     const val YOUTUBE_DESKTOP_URL = "https://www.youtube.com"
 
     const val MOBILE_USER_AGENT =
@@ -58,16 +59,33 @@ object UrlUtils {
     }
 
     fun smartDesktopModeForUrl(url: String, defaultDesktop: Boolean): Boolean {
+        // Mobile view by default on phone screens so sites never glitch with desktop viewports.
+        // Users can still toggle Desktop mode per session from the browser Menu.
+        return defaultDesktop
+    }
+
+    fun isYouTubeBareHome(url: String): Boolean {
+        val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
+        val host = parsed.host?.lowercase() ?: return false
+        val isYt = host == "m.youtube.com" || host == "www.youtube.com" || host == "youtube.com"
+        val path = parsed.path?.trimEnd('/').orEmpty()
+        return isYt && path.isEmpty() && parsed.encodedQuery.isNullOrEmpty()
+    }
+
+    fun isSearchResultsUrl(url: String): Boolean {
         val lower = url.lowercase()
-        return when {
-            lower.contains("music.youtube.com") -> false
-            lower.contains("youtube.com") -> false
-            lower.contains("netflix.com") ||
-                lower.contains("tv.apple.com") ||
-                lower.contains("primevideo.com") ||
-                lower.contains("hotstar.com") -> true
-            else -> defaultDesktop
-        }
+        return lower.contains("youtube.com/results") ||
+            lower.contains("google.com/search") ||
+            lower.contains("bing.com/search") ||
+            lower.contains("duckduckgo.com/?q=")
+    }
+
+    fun faviconUrl(siteUrl: String): String {
+        val host = runCatching {
+            URI(siteUrl).host?.removePrefix("www.")?.removePrefix("m.")
+        }.getOrNull().orEmpty().ifBlank { extractHost(siteUrl) }
+        val encoded = URLEncoder.encode(host, "UTF-8")
+        return "https://www.google.com/s2/favicons?sz=128&domain=$encoded"
     }
 
     fun isAllowedWebScheme(url: String): Boolean {

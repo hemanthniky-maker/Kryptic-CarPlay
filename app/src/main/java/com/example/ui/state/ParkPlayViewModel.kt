@@ -25,7 +25,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface BrowserCommand {
-    data class LoadUrl(val url: String) : BrowserCommand
+    data class LoadUrl(val url: String, val clearHistory: Boolean = false) : BrowserCommand
     data object GoBack : BrowserCommand
     data object GoForward : BrowserCommand
     data object Reload : BrowserCommand
@@ -59,6 +59,7 @@ data class BrowserUiState(
     val pageTitle: String = "",
     val progress: Int = 0,
     val isLoading: Boolean = false,
+    val isSwitchingSite: Boolean = false,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
     val isDesktopMode: Boolean = false,
@@ -81,7 +82,8 @@ enum class AppDestination(val route: String) {
 
 class ParkPlayViewModel(
     private val repository: ParkPlayRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val isYouTubeSignedIn: () -> Boolean = { false }
 ) : ViewModel() {
 
     val bookmarks: StateFlow<List<BookmarkEntity>> = repository.bookmarks
@@ -136,21 +138,32 @@ class ParkPlayViewModel(
         if (resolved.isBlank()) return
         val smartDesktop = UrlUtils.smartDesktopModeForUrl(resolved, currentSettings.desktopModeDefault)
         val adapted = UrlUtils.adaptUrlForDesktopMode(resolved, smartDesktop)
+        val previousHost = _browserState.value.currentUrl.takeIf { it.isNotBlank() }?.let { UrlUtils.extractHost(it) }
+        val nextHost = UrlUtils.extractHost(adapted)
+        val switchingSite = previousHost == null || !previousHost.equals(nextHost, ignoreCase = true)
+        val sameUrlAlreadyLoaded = _browserState.value.hasStartedSession &&
+            UrlUtils.normalizeForComparison(_browserState.value.currentUrl) == UrlUtils.normalizeForComparison(adapted)
         _browserState.update {
             it.copy(
                 currentUrl = adapted,
-                pageTitle = UrlUtils.extractHost(adapted),
+                pageTitle = nextHost,
                 isDesktopMode = smartDesktop,
                 errorMessage = null,
-                isLoading = true,
-                progress = 10,
+                isLoading = !sameUrlAlreadyLoaded,
+                isSwitchingSite = switchingSite && !sameUrlAlreadyLoaded,
+                progress = if (sameUrlAlreadyLoaded) 100 else 10,
                 isToolbarCollapsed = false,
                 isCinemaExpanded = false,
                 hasStartedSession = true
             )
         }
+        if (switchingSite && _browserState.value.hasStartedSession) {
+            _browserCommands.tryEmit(BrowserCommand.Stop)
+        }
         _browserCommands.tryEmit(BrowserCommand.SetDesktopMode(smartDesktop))
-        _browserCommands.tryEmit(BrowserCommand.LoadUrl(adapted))
+        if (!sameUrlAlreadyLoaded) {
+            _browserCommands.tryEmit(BrowserCommand.LoadUrl(adapted, clearHistory = switchingSite))
+        }
         _currentDestination.value = AppDestination.BROWSER
     }
 
@@ -314,6 +327,18 @@ class ParkPlayViewModel(
         _browserState.update { it.copy(canGoBack = canGoBack, canGoForward = canGoForward) }
     }
 
+    fun onPageCommitVisible(url: String) {
+        val committedHost = UrlUtils.extractHost(url)
+        val targetHost = _browserState.value.currentUrl.takeIf { it.isNotBlank() }?.let { UrlUtils.extractHost(it) }
+        val matchesTarget = targetHost == null ||
+            committedHost.equals(targetHost, ignoreCase = true) ||
+            committedHost.endsWith(".$targetHost", ignoreCase = true) ||
+            targetHost.endsWith(".$committedHost", ignoreCase = true)
+        if (matchesTarget) {
+            _browserState.update { it.copy(isSwitchingSite = false) }
+        }
+    }
+
     fun onPageFinished(title: String, url: String, canGoBack: Boolean, canGoForward: Boolean) {
         val cleanTitle = title.ifBlank { UrlUtils.extractHost(url) }
         _browserState.update {
@@ -321,6 +346,7 @@ class ParkPlayViewModel(
                 currentUrl = url,
                 pageTitle = cleanTitle,
                 isLoading = false,
+                isSwitchingSite = false,
                 progress = 100,
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
@@ -343,6 +369,7 @@ class ParkPlayViewModel(
         _browserState.update {
             it.copy(
                 isLoading = false,
+                isSwitchingSite = false,
                 errorMessage = description ?: "Could not connect to the page."
             )
         }
@@ -487,11 +514,12 @@ class ParkPlayViewModel(
 
     class Factory(
         private val repository: ParkPlayRepository,
-        private val settingsRepository: SettingsRepository
+        private val settingsRepository: SettingsRepository,
+        private val isYouTubeSignedIn: () -> Boolean = { false }
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return ParkPlayViewModel(repository, settingsRepository) as T
+            return ParkPlayViewModel(repository, settingsRepository, isYouTubeSignedIn) as T
         }
     }
 }
