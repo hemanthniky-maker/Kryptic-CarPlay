@@ -103,14 +103,33 @@
     <string name="cookies_cleared">Cookies and logins cleared</string>
     <string name="history_cleared">Watch history cleared</string>
 
-    <!-- Car Setup Guide -->
-    <string name="guide_title">Android Auto Setup Guide</string>
+    <!-- Car Setup Guide & Diagnostics -->
+    <string name="guide_title">Android Auto Setup &amp; Diagnostics</string>
     <string name="guide_subtitle">Tata Altroz Creative AMT • Adaptive 800×480 &amp; Widescreen</string>
-    <string name="guide_note">ParkPlay declares official CAR_LAUNCHER support for Android Auto parked mode (Android 15+). Note: Standard retail Android Auto only auto-lists Play Store Games, and blocks sideloaded video/browser apps unless allowed by Developer Mode or a car AI box.</string>
-    <string name="guide_step_1_title">1. Enable Android Auto Developer Mode</string>
-    <string name="guide_step_1_body">Open Android Auto settings on your phone, tap Version 10 times to unlock Developer Settings, then turn on Unknown Sources and test with Desktop Head Unit (DHU) or your car USB.</string>
-    <string name="guide_step_2_title">2. Android 15+ Parked Launcher</string>
-    <string name="guide_step_2_body">On supported Android 15+ setups, ParkPlay adapts cleanly to 800×480 and wide 10.25\" screens with full-screen playback while parked and auto-exits when moving.</string>
-    <string name="guide_step_3_title">3. Reliable Altroz Fallback (AI Box / Mirror)</string>
-    <string name="guide_step_3_body">If your Android Auto build filters out sideloaded browsers, connect a wireless Android AI Box (e.g., Carlinkit / Ottocast) to the Altroz USB port and run ParkPlay directly on the screen.</string>
+    <string name="guide_note">On Android 15/16, Android Auto\'s validator checks both manifest tags and the installer source. Even with Unknown sources enabled, direct Files-app installs of Car App (template) apps are often filtered from Customize launcher.</string>
+    <string name="guide_checks_title">Live checks</string>
+    <string name="guide_check_aa_installed">Android Auto app</string>
+    <string name="guide_check_aa_missing">Not detected</string>
+    <string name="guide_check_aa_version">Installed • v%1$s</string>
+    <string name="guide_check_car_service">Car App Service</string>
+    <string name="guide_check_car_launcher">Parked Launcher</string>
+    <string name="guide_check_registered">Registered</string>
+    <string name="guide_check_missing">Missing</string>
+    <string name="guide_check_installer">Install source</string>
+    <string name="guide_check_installer_play">Trusted for Android Auto</string>
+    <string name="guide_check_installer_sideload">Sideloaded — Android Auto may filter</string>
+    <string name="guide_action_aa_info">App info</string>
+    <string name="guide_action_play_store">Play Store</string>
+    <string name="guide_action_refresh">Refresh</string>
+    <string name="guide_aa_unavailable">Android Auto is not installed on this device</string>
+    <string name="guide_play_unavailable">Google Play Store could not be opened</string>
+    <string name="guide_checklist_title">Steps to make ParkPlay appear</string>
+    <string name="guide_step_1_title">1. Verify Android Auto Unknown sources</string>
+    <string name="guide_step_1_body">In Android Auto settings, tap Version 10 times to unlock Developer settings, then confirm Unknown sources is checked.</string>
+    <string name="guide_step_2_title">2. Clear Android Auto cache &amp; warm up Play</string>
+    <string name="guide_step_2_body">Tap App info above → Force stop → Storage → Clear cache. Tap Play Store once so validation services stay warm before connecting, then check Customize launcher (and Hidden Apps).</string>
+    <string name="guide_step_3_title">3. Android 15/16 installer options</string>
+    <string name="guide_step_3_body">If a Files-app APK stays hidden, install via Google Play Internal App Sharing / Testing, ADB with Play tag (adb install -i \"com.android.vending\" -r), or test with Desktop Head Unit (DHU).</string>
+    <string name="guide_step_4_title">4. Reliable Altroz fallback (AI Box)</string>
+    <string name="guide_step_4_body">For guaranteed full-screen playback on the Tata Altroz without Android Auto filtering, connect a wireless Android AI Box (e.g., Carlinkit / Ottocast) to the USB port and run ParkPlay directly.</string>
 </resources>

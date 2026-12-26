@@ -1,10 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,8 +28,6 @@ import androidx.compose.material.icons.outlined.DirectionsCar
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Shield
@@ -65,7 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AppSettings
 import com.example.data.SearchEngine
-import com.example.ui.theme.AmberContainer
+import com.example.ui.components.CarSetupGuideCard
 import com.example.ui.theme.AmberParked
 import com.example.ui.theme.ConsoleSurface
 import com.example.ui.theme.ConsoleSurfaceHigh
@@ -74,7 +67,6 @@ import com.example.ui.theme.ObsidianBase
 import com.example.ui.theme.TealContainer
 import com.example.ui.theme.TealPrimary
 import com.example.ui.theme.expressiveGroupShape
-import com.example.ui.theme.expressiveSpring
 
 @Composable
 fun SettingsScreen(
@@ -117,9 +109,9 @@ fun SettingsScreen(
             )
         }
 
-        // Collapsible minimal Android Auto Setup Guide
+        // Collapsible Android Auto Diagnostics & Setup Guide
         item {
-            CollapsibleCarGuide(
+            CarSetupGuideCard(
                 expanded = expandGuide,
                 onToggle = { expandGuide = !expandGuide }
             )
@@ -284,114 +276,6 @@ fun SettingsScreen(
                     )
                 }
             }
-        )
-    }
-}
-
-@Composable
-private fun CollapsibleCarGuide(
-    expanded: Boolean,
-    onToggle: () -> Unit
-) {
-    Surface(
-        color = ConsoleSurface,
-        shape = RoundedCornerShape(26.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(26.dp))
-            .clickable(onClick = onToggle)
-            .testTag("settings_guide_toggle")
-    ) {
-        Column(modifier = Modifier.padding(18.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(TealContainer)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.DirectionsCar,
-                        contentDescription = null,
-                        tint = TealPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.guide_title),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = stringResource(R.string.guide_subtitle),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TealPrimary
-                    )
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(expressiveSpring()) + fadeIn(),
-                exit = shrinkVertically(expressiveSpring()) + fadeOut()
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.padding(top = 16.dp)
-                ) {
-                    Surface(
-                        color = AmberContainer,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = stringResource(R.string.guide_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AmberParked,
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
-                    GuideStep(
-                        title = stringResource(R.string.guide_step_1_title),
-                        body = stringResource(R.string.guide_step_1_body)
-                    )
-                    GuideStep(
-                        title = stringResource(R.string.guide_step_2_title),
-                        body = stringResource(R.string.guide_step_2_body)
-                    )
-                    GuideStep(
-                        title = stringResource(R.string.guide_step_3_title),
-                        body = stringResource(R.string.guide_step_3_body)
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun GuideStep(title: String, body: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.SemiBold
-        )
-        Text(
-            text = body,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }

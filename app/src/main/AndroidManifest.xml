@@ -19,6 +19,12 @@
         android:name="android.hardware.wifi"
         android:required="false" />
 
+    <!-- Targeted package visibility for Android Auto & Play Store checks (Android 11-16) -->
+    <queries>
+        <package android:name="com.google.android.projection.gearhead" />
+        <package android:name="com.android.vending" />
+    </queries>
+
     <application
         android:name=".ParkPlayApp"
         android:allowBackup="true"
