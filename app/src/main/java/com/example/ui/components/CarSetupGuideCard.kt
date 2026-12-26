@@ -174,6 +174,9 @@ fun CarSetupGuideCard(
                                 ).show()
                             }
                         },
+                        onOpenBattery = {
+                            CarAutoDiagnosticsHelper.openOwnAppSettings(context)
+                        },
                         onRefresh = refreshDiagnostics
                     )
 
@@ -214,6 +217,10 @@ fun CarSetupGuideCard(
                             title = stringResource(R.string.guide_step_4_title),
                             body = stringResource(R.string.guide_step_4_body)
                         )
+                        GuideStep(
+                            title = stringResource(R.string.guide_step_5_title),
+                            body = stringResource(R.string.guide_step_5_body)
+                        )
                     }
                 }
             }
@@ -252,14 +259,14 @@ private fun DiagnosticsSection(diagnostics: CarAutoDiagnostics) {
         }
 
         DiagnosticRow(
-            shape = expressiveGroupShape(0, 5),
+            shape = expressiveGroupShape(0, 6),
             label = stringResource(R.string.guide_check_aa_installed),
             detail = aaSubtitle,
             status = if (diagnostics.androidAutoInstalled) CheckStatus.PASS else CheckStatus.WARN,
             testTag = "diag_android_auto"
         )
         DiagnosticRow(
-            shape = expressiveGroupShape(1, 5),
+            shape = expressiveGroupShape(1, 6),
             label = stringResource(R.string.guide_check_os_parked),
             detail = stringResource(
                 if (diagnostics.supportsParkedAppsOs) R.string.guide_check_os_supported else R.string.guide_check_os_unsupported
@@ -268,7 +275,7 @@ private fun DiagnosticsSection(diagnostics: CarAutoDiagnostics) {
             testTag = "diag_os_version"
         )
         DiagnosticRow(
-            shape = expressiveGroupShape(2, 5),
+            shape = expressiveGroupShape(2, 6),
             label = stringResource(R.string.guide_check_car_launcher),
             detail = stringResource(
                 if (diagnostics.carLauncherResolvable) R.string.guide_check_registered else R.string.guide_check_missing
@@ -277,7 +284,7 @@ private fun DiagnosticsSection(diagnostics: CarAutoDiagnostics) {
             testTag = "diag_car_launcher"
         )
         DiagnosticRow(
-            shape = expressiveGroupShape(3, 5),
+            shape = expressiveGroupShape(3, 6),
             label = stringResource(R.string.guide_check_game_category),
             detail = stringResource(
                 if (diagnostics.hasGameCategory) R.string.guide_check_game_enabled else R.string.guide_check_missing
@@ -287,7 +294,20 @@ private fun DiagnosticsSection(diagnostics: CarAutoDiagnostics) {
             testTag = "diag_game_category"
         )
         DiagnosticRow(
-            shape = expressiveGroupShape(4, 5),
+            shape = expressiveGroupShape(4, 6),
+            label = stringResource(R.string.guide_check_battery),
+            detail = stringResource(
+                if (diagnostics.isIgnoringBatteryOptimizations) {
+                    R.string.guide_check_battery_unrestricted
+                } else {
+                    R.string.guide_check_battery_restricted
+                }
+            ),
+            status = if (diagnostics.isIgnoringBatteryOptimizations) CheckStatus.PASS else CheckStatus.WARN,
+            testTag = "diag_battery_unrestricted"
+        )
+        DiagnosticRow(
+            shape = expressiveGroupShape(5, 6),
             label = stringResource(R.string.guide_check_installer),
             detail = diagnostics.installerLabel,
             monoBadge = diagnostics.installerPackage ?: "direct-install",
@@ -380,6 +400,7 @@ private fun DiagnosticRow(
 @Composable
 private fun QuickActionRow(
     onOpenAppInfo: () -> Unit,
+    onOpenBattery: () -> Unit,
     onRefresh: () -> Unit
 ) {
     Row(
@@ -395,6 +416,14 @@ private fun QuickActionRow(
             contentColor = ObsidianBase,
             onClick = onOpenAppInfo,
             testTag = "guide_open_aa_info"
+        )
+        GuideActionPill(
+            icon = Icons.Outlined.Settings,
+            label = stringResource(R.string.guide_action_battery),
+            containerColor = ConsoleSurfaceHigh,
+            contentColor = AmberParked,
+            onClick = onOpenBattery,
+            testTag = "guide_open_battery"
         )
         GuideActionPill(
             icon = Icons.Outlined.Refresh,

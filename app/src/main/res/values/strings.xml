@@ -42,6 +42,22 @@
     <string name="browser_aspect_fit">Fit</string>
     <string name="browser_aspect_fill">Fill</string>
     <string name="browser_aspect_zoom">Zoom</string>
+    <string name="browser_aspect_max">Max</string>
+    <string name="browser_keyboard">Keyboard</string>
+    <string name="keyboard_field_text">Text</string>
+    <string name="keyboard_field_email">Email</string>
+    <string name="keyboard_field_password">Password</string>
+    <string name="keyboard_field_number">Number</string>
+    <string name="keyboard_field_url">URL</string>
+    <string name="keyboard_field_search">Search</string>
+    <string name="keyboard_system">System</string>
+    <string name="keyboard_hide">Hide</string>
+    <string name="keyboard_next">Next</string>
+    <string name="keyboard_show_password">Show password</string>
+    <string name="keyboard_hide_password">Hide password</string>
+    <string name="keyboard_backspace">Delete</string>
+    <string name="keyboard_shift">Shift</string>
+    <string name="keyboard_space">Space</string>
     <string name="player_play">Play</string>
     <string name="player_pause">Pause</string>
     <string name="player_rewind_10">Back 10 seconds</string>
@@ -128,7 +144,11 @@
     <string name="guide_check_registered">Registered</string>
     <string name="guide_check_missing">Missing</string>
     <string name="guide_check_installer">Install source</string>
+    <string name="guide_check_battery">Battery optimization</string>
+    <string name="guide_check_battery_unrestricted">Unrestricted (ready for locked playback)</string>
+    <string name="guide_check_battery_restricted">Optimized — set to Unrestricted in App settings</string>
     <string name="guide_action_aa_info">App info</string>
+    <string name="guide_action_battery">App battery</string>
     <string name="guide_action_refresh">Refresh</string>
     <string name="guide_aa_unavailable">Android Auto is not installed on this device</string>
     <string name="guide_checklist_title">Steps to make krypticplay appear</string>
@@ -140,4 +160,6 @@
     <string name="guide_step_3_body">The Home / Volume / Back sidebar on the left edge is drawn by Tata\'s Harman infotainment firmware, so no app can hide it directly. krypticplay hides all app rails and fills 100% of the Android Auto area; newer Tata firmware updates widen this area further.</string>
     <string name="guide_step_4_title">4. Optional fallback (AI Box)</string>
     <string name="guide_step_4_body">If an Android Auto update filters sideloaded parked apps, a wireless Android AI Box (e.g., Carlinkit / Ottocast) runs krypticplay directly on the Altroz USB port.</string>
+    <string name="guide_step_5_title">5. Locked-phone touch &amp; playback fix</string>
+    <string name="guide_step_5_body">On your phone, enable Start Android Auto while locked, set Screen saver to Never, set krypticplay and Android Auto battery to Unrestricted, and optionally add your car Bluetooth under Extended Unlock / Smart Lock.</string>
 </resources>

@@ -8,11 +8,13 @@ import java.net.URLEncoder
 enum class VideoAspectMode {
     FIT,
     FILL,
-    ZOOM;
+    ZOOM,
+    MAX;
 
     fun next(): VideoAspectMode = when (this) {
         FILL -> ZOOM
-        ZOOM -> FIT
+        ZOOM -> MAX
+        MAX -> FIT
         FIT -> FILL
     }
 }
@@ -85,21 +87,53 @@ object UrlUtils {
         }
     }
 
+    fun computeVideoScale(
+        containerWidth: Int,
+        containerHeight: Int,
+        videoWidth: Int,
+        videoHeight: Int,
+        mode: VideoAspectMode
+    ): Float {
+        if (mode == VideoAspectMode.FIT) return 1.0f
+        if (containerWidth <= 0 || containerHeight <= 0) return 1.0f
+        val containerRatio = containerWidth.toFloat() / containerHeight.toFloat()
+        val videoRatio = if (videoWidth > 0 && videoHeight > 0) {
+            videoWidth.toFloat() / videoHeight.toFloat()
+        } else {
+            16f / 9f
+        }
+        val fillScale = maxOf(containerRatio / videoRatio, videoRatio / containerRatio)
+            .coerceIn(1.0f, 3.0f)
+        return when (mode) {
+            VideoAspectMode.FIT -> 1.0f
+            VideoAspectMode.FILL -> fillScale
+            VideoAspectMode.ZOOM -> (fillScale * 1.30f).coerceAtMost(3.2f)
+            VideoAspectMode.MAX -> (fillScale * 1.60f).coerceAtMost(3.6f)
+        }
+    }
+
     private fun aspectCssRule(mode: VideoAspectMode): String = when (mode) {
         VideoAspectMode.FIT ->
             "object-fit: contain !important; transform: none !important; transform-origin: center center !important;"
         VideoAspectMode.FILL ->
             "object-fit: cover !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; top: 0 !important; left: 0 !important; transform: none !important; transform-origin: center center !important;"
         VideoAspectMode.ZOOM ->
-            "object-fit: cover !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; top: 0 !important; left: 0 !important; transform: scale(1.34) !important; transform-origin: center center !important;"
+            "object-fit: cover !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; top: 0 !important; left: 0 !important; transform: scale(1.30) !important; transform-origin: center center !important;"
+        VideoAspectMode.MAX ->
+            "object-fit: cover !important; width: 100vw !important; height: 100vh !important; max-width: none !important; max-height: none !important; top: 0 !important; left: 0 !important; transform: scale(1.60) !important; transform-origin: center center !important;"
     }
 
     /**
-     * Applies Fit / Fill / Zoom directly onto active HTML5 <video> elements inside native
-     * fullscreen (without scaling YouTube's player controls off-screen!).
+     * Applies Fit / Fill / Zoom / Max directly onto active HTML5 <video> elements
+     * (without scaling YouTube's player controls off-screen!).
      */
     fun buildApplyAspectScript(mode: VideoAspectMode): String {
         val videoRule = aspectCssRule(mode)
+        val cssTransform = when (mode) {
+            VideoAspectMode.ZOOM -> "scale(1.30)"
+            VideoAspectMode.MAX -> "scale(1.60)"
+            else -> "none"
+        }
         val fitCinemaRule = if (mode == VideoAspectMode.FIT) {
             "width: 100vw !important; height: 100vh !important; top: 0 !important; left: 0 !important; max-width: none !important; max-height: none !important;"
         } else {
@@ -124,7 +158,7 @@ object UrlUtils {
                     var isCinema = v.classList.contains('parkplay-cinema-video');
                     v.classList.add('kryptic-fs-video');
                     v.style.setProperty('object-fit', '${if (mode == VideoAspectMode.FIT) "contain" else "cover"}', 'important');
-                    v.style.setProperty('transform', '${if (mode == VideoAspectMode.ZOOM) "scale(1.34)" else "none"}', 'important');
+                    v.style.setProperty('transform', '$cssTransform', 'important');
                     v.style.setProperty('transform-origin', 'center center', 'important');
                     if ('${mode.name}' !== 'FIT' || isCinema) {
                         v.style.setProperty('width', '100vw', 'important');
@@ -239,7 +273,7 @@ object UrlUtils {
             var rawTitle = (titleEl && titleEl.textContent) ? titleEl.textContent.trim() : (document.title || '');
             rawTitle = rawTitle.replace(/\s*-\s*YouTube\s*$/i, '').trim();
             if (!v) {
-                return JSON.stringify({ hasVideo: false, playing: false, currentTime: 0, duration: 0, muted: false, rate: 1, title: rawTitle });
+                return JSON.stringify({ hasVideo: false, playing: false, currentTime: 0, duration: 0, muted: false, rate: 1, videoWidth: 0, videoHeight: 0, title: rawTitle });
             }
             var dur = (typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
             var cur = (typeof v.currentTime === 'number' && isFinite(v.currentTime) && v.currentTime >= 0) ? v.currentTime : 0;
@@ -250,6 +284,8 @@ object UrlUtils {
                 duration: dur,
                 muted: !!v.muted,
                 rate: (typeof v.playbackRate === 'number' && isFinite(v.playbackRate)) ? v.playbackRate : 1,
+                videoWidth: v.videoWidth || 0,
+                videoHeight: v.videoHeight || 0,
                 title: rawTitle
             });
         })();

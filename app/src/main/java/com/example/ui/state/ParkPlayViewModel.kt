@@ -48,6 +48,8 @@ data class VideoPlayerState(
     val durationSec: Double = 0.0,
     val isMuted: Boolean = false,
     val playbackRate: Float = 1.0f,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
     val videoTitle: String = "",
     val hasActiveVideo: Boolean = false
 )

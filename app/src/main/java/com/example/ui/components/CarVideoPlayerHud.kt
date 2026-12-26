@@ -120,6 +120,7 @@ fun CarVideoPlayerHud(
         VideoAspectMode.FIT -> stringResource(R.string.browser_aspect_fit)
         VideoAspectMode.FILL -> stringResource(R.string.browser_aspect_fill)
         VideoAspectMode.ZOOM -> stringResource(R.string.browser_aspect_zoom)
+        VideoAspectMode.MAX -> stringResource(R.string.browser_aspect_max)
     }
 
     val shieldLabel = when {

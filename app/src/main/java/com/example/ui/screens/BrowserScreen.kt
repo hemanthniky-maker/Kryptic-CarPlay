@@ -1,10 +1,14 @@
 package com.example.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -57,6 +61,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Shield
@@ -74,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -81,8 +87,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -95,6 +103,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.data.AppSettings
 import com.example.data.BookmarkEntity
+import com.example.ui.components.CarTouchKeyboard
 import com.example.ui.components.CarVideoPlayerHud
 import com.example.ui.state.BrowserCommand
 import com.example.ui.state.BrowserUiState
@@ -107,8 +116,13 @@ import com.example.ui.theme.ObsidianBase
 import com.example.ui.theme.TealContainer
 import com.example.ui.theme.TealPrimary
 import com.example.util.AdBlocker
+import com.example.util.CarKeyboardFieldKind
+import com.example.util.CarKeyboardState
+import com.example.util.CarKeyboardTarget
+import com.example.util.KrypticKeyboardJsBridge
 import com.example.util.UrlUtils
 import com.example.util.VideoAspectMode
+import com.example.util.WebInputBridge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import org.json.JSONObject
@@ -119,6 +133,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 @Composable
 fun BrowserScreen(
     isVisible: Boolean,
+    isExternalCarDisplay: Boolean,
+    touchRecoveryTick: Int,
     state: BrowserUiState,
     settings: AppSettings,
     bookmarks: List<BookmarkEntity>,
@@ -171,7 +187,14 @@ fun BrowserScreen(
     var customVideoView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
     var showFullscreenPill by remember { mutableStateOf(true) }
+    var nativeFsWidth by remember { mutableIntStateOf(0) }
+    var nativeFsHeight by remember { mutableIntStateOf(0) }
     val latestAspectMode by rememberUpdatedState(state.videoAspectMode)
+    val latestIsExternalDisplay by rememberUpdatedState(isExternalCarDisplay)
+
+    // Transient built-in Car Touch Keyboard state (never persisted or logged)
+    var carKeyboardState by remember { mutableStateOf(CarKeyboardState()) }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     // Retain single WebView instance across recompositions & tab switches
     val webView = remember {
@@ -220,8 +243,47 @@ fun BrowserScreen(
     latestBlockRedirects.set(settings.blockExternalRedirects)
     latestAdShieldEnabled.set(settings.adBlockerEnabled)
 
-    // Configure WebView clients
+    // Configure WebView clients & SPA Google Sign-In input bridge
     DisposableEffect(webView) {
+        val jsBridge = KrypticKeyboardJsBridge(
+            onInputFocused = { kind, currentVal, isAutoSpawn ->
+                mainHandler.post {
+                    val shouldOpenCarKb = kind == CarKeyboardFieldKind.PASSWORD ||
+                        latestIsExternalDisplay ||
+                        (isAutoSpawn && kind == CarKeyboardFieldKind.PASSWORD)
+                    if (shouldOpenCarKb) {
+                        carKeyboardState = CarKeyboardState(
+                            isVisible = true,
+                            fieldKind = kind,
+                            currentText = currentVal,
+                            isPasswordVisible = false,
+                            target = CarKeyboardTarget.WEB_INPUT
+                        )
+                    } else if (carKeyboardState.isVisible && carKeyboardState.target == CarKeyboardTarget.WEB_INPUT) {
+                        carKeyboardState = carKeyboardState.copy(
+                            fieldKind = kind,
+                            currentText = currentVal
+                        )
+                    }
+                    // Also trigger system IME fix for phone/tablet non-password use
+                    if (!shouldOpenCarKb) {
+                        requestSystemKeyboard(webView)
+                    }
+                }
+            },
+            onInputTypeChanged = { kind, currentVal ->
+                mainHandler.post {
+                    if (carKeyboardState.isVisible && carKeyboardState.target == CarKeyboardTarget.WEB_INPUT) {
+                        carKeyboardState = carKeyboardState.copy(
+                            fieldKind = kind,
+                            currentText = currentVal.ifEmpty { carKeyboardState.currentText }
+                        )
+                    }
+                }
+            }
+        )
+        webView.addJavascriptInterface(jsBridge, WebInputBridge.JS_INTERFACE_NAME)
+
         webView.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
@@ -255,7 +317,14 @@ fun BrowserScreen(
                 super.onPageStarted(view, url, favicon)
                 if (!url.isNullOrBlank()) {
                     onPageStarted(url)
+                    if (!url.contains("accounts.google.com", ignoreCase = true) &&
+                        carKeyboardState.target == CarKeyboardTarget.WEB_INPUT &&
+                        carKeyboardState.fieldKind == CarKeyboardFieldKind.PASSWORD
+                    ) {
+                        carKeyboardState = CarKeyboardState()
+                    }
                 }
+                view?.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
                 if (latestAdShieldEnabled.get()) {
                     view?.evaluateJavascript(AdBlocker.buildCosmeticAndSkipScript(), null)
                 }
@@ -264,6 +333,7 @@ fun BrowserScreen(
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 if (view != null && !url.isNullOrBlank()) {
+                    view.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
                     if (latestAdShieldEnabled.get()) {
                         view.evaluateJavascript(AdBlocker.buildCosmeticAndSkipScript(), null)
                     } else {
@@ -276,6 +346,11 @@ fun BrowserScreen(
                         view.canGoForward()
                     )
                 }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                view?.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
             }
 
             override fun onReceivedError(
@@ -356,6 +431,7 @@ fun BrowserScreen(
 
         onDispose {
             // Do NOT destroy WebView on minor recomposition; clean up only when truly leaving composition
+            webView.removeJavascriptInterface(WebInputBridge.JS_INTERFACE_NAME)
             customViewCallback?.onCustomViewHidden()
             customVideoView = null
             webView.stopLoading()
@@ -439,9 +515,22 @@ fun BrowserScreen(
         }
     }
 
-    // Poll HTML5 <video> state while dedicated Car Player is active
-    LaunchedEffect(webView, isVisible, state.isCinemaExpanded) {
-        if (isVisible && state.isCinemaExpanded) {
+    // Restore WebView touch focus & JS timers when phone locks/unlocks or window refocuses
+    LaunchedEffect(webView, touchRecoveryTick) {
+        if (touchRecoveryTick > 0) {
+            webView.onResume()
+            webView.resumeTimers()
+            webView.isEnabled = true
+            webView.isFocusableInTouchMode = true
+            if (customVideoView == null) {
+                webView.requestFocus()
+            }
+        }
+    }
+
+    // Poll HTML5 <video> state (including videoWidth/videoHeight) in both Car Player and native fullscreen
+    LaunchedEffect(webView, isVisible, state.isCinemaExpanded, state.isNativeFullscreen) {
+        if (isVisible && (state.isCinemaExpanded || state.isNativeFullscreen)) {
             while (true) {
                 pollMediaState(webView, onVideoPlayerStateUpdated)
                 delay(450L)
@@ -468,7 +557,14 @@ fun BrowserScreen(
     // Handle Android Back cleanly only when Browser tab is visible
     BackHandler(enabled = isVisible) {
         when {
+            carKeyboardState.isVisible -> {
+                carKeyboardState = CarKeyboardState()
+            }
             customVideoView != null -> {
+                customVideoView?.apply {
+                    scaleX = 1f
+                    scaleY = 1f
+                }
                 val cb = customViewCallback
                 customVideoView = null
                 customViewCallback = null
@@ -538,6 +634,34 @@ fun BrowserScreen(
                     onToggleExpandVideo = onToggleExpandVideo,
                     onToggleFillMode = onToggleVideoFillMode,
                     onToggleAdShield = onToggleAdShield,
+                    onOpenCarKeyboard = {
+                        if (carKeyboardState.isVisible) {
+                            carKeyboardState = CarKeyboardState()
+                        } else if (isEditingUrl) {
+                            keyboardController?.hide()
+                            carKeyboardState = CarKeyboardState(
+                                isVisible = true,
+                                fieldKind = CarKeyboardFieldKind.URL,
+                                currentText = urlBarText,
+                                target = CarKeyboardTarget.URL_BAR
+                            )
+                        } else {
+                            webView.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
+                            carKeyboardState = CarKeyboardState(
+                                isVisible = true,
+                                fieldKind = if (state.currentUrl.contains("challenge/pwd", ignoreCase = true)) {
+                                    CarKeyboardFieldKind.PASSWORD
+                                } else if (state.currentUrl.contains("accounts.google.com", ignoreCase = true)) {
+                                    CarKeyboardFieldKind.EMAIL
+                                } else {
+                                    CarKeyboardFieldKind.TEXT
+                                },
+                                currentText = "",
+                                target = CarKeyboardTarget.WEB_INPUT
+                            )
+                        }
+                    },
+                    isCarKeyboardOpen = carKeyboardState.isVisible,
                     onCollapse = { onSetToolbarCollapsed(true) }
                 )
             }
@@ -622,15 +746,30 @@ fun BrowserScreen(
 
         // Native HTML5 Fullscreen Video Overlay (used by YouTube fullscreen button)
         if (customVideoView != null) {
+            val nativeScale = UrlUtils.computeVideoScale(
+                containerWidth = nativeFsWidth,
+                containerHeight = nativeFsHeight,
+                videoWidth = state.videoPlayerState.videoWidth,
+                videoHeight = state.videoPlayerState.videoHeight,
+                mode = state.videoAspectMode
+            )
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
+                    .clipToBounds()
+                    .onSizeChanged { size ->
+                        nativeFsWidth = size.width
+                        nativeFsHeight = size.height
+                    }
             ) {
                 AndroidView(
                     factory = { ctx ->
                         FrameLayout(ctx).apply {
                             setBackgroundColor(android.graphics.Color.BLACK)
+                            clipChildren = true
+                            clipToPadding = true
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -639,29 +778,40 @@ fun BrowserScreen(
                     },
                     update = { container ->
                         val video = customVideoView
-                        container.removeAllViews()
                         if (video != null) {
-                            (video.parent as? ViewGroup)?.removeView(video)
-                            container.addView(
-                                video,
-                                FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
+                            if (video.parent !== container) {
+                                container.removeAllViews()
+                                (video.parent as? ViewGroup)?.removeView(video)
+                                container.addView(
+                                    video,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
                                 )
-                            )
+                            }
+                            video.pivotX = (container.width / 2f).takeIf { it > 0f } ?: (nativeFsWidth / 2f)
+                            video.pivotY = (container.height / 2f).takeIf { it > 0f } ?: (nativeFsHeight / 2f)
+                            video.scaleX = nativeScale
+                            video.scaleY = nativeScale
+                            video.requestLayout()
+                        } else {
+                            container.removeAllViews()
                         }
                     },
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
                 )
 
-                // Non-blocking floating Fit / Fill / Zoom + Exit controls over native fullscreen
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                // Unobstructed middle-right edge pill (CenterEnd) — completely clear of YouTube's
+                // top-right Settings/quality gear, top-left title, and bottom scrub bar.
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalAlignment = Alignment.End,
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .padding(12.dp)
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 10.dp)
                 ) {
                     if (showFullscreenPill) {
                         FloatingControlPill(
@@ -679,6 +829,10 @@ fun BrowserScreen(
                             icon = Icons.Rounded.FullscreenExit,
                             accent = AmberParked,
                             onClick = {
+                                customVideoView?.apply {
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                }
                                 val cb = customViewCallback
                                 customVideoView = null
                                 customViewCallback = null
@@ -690,7 +844,7 @@ fun BrowserScreen(
                         )
                     } else {
                         Surface(
-                            color = ObsidianBase.copy(alpha = 0.58f),
+                            color = ObsidianBase.copy(alpha = 0.62f),
                             shape = CircleShape,
                             modifier = Modifier
                                 .size(48.dp)
@@ -711,7 +865,72 @@ fun BrowserScreen(
                 }
             }
         }
+
+        // Built-in privacy-safe Car Touch Keyboard (auto-opens on Google Sign-In password steps & car display)
+        AnimatedVisibility(
+            visible = carKeyboardState.isVisible && !state.isNativeFullscreen,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            CarTouchKeyboard(
+                state = carKeyboardState,
+                onTextChange = { nextValue ->
+                    carKeyboardState = carKeyboardState.copy(currentText = nextValue)
+                    if (carKeyboardState.target == CarKeyboardTarget.URL_BAR) {
+                        isEditingUrl = true
+                        urlBarText = nextValue
+                    } else {
+                        webView.evaluateJavascript(WebInputBridge.buildApplyInputValueScript(nextValue), null)
+                    }
+                },
+                onSubmit = {
+                    val target = carKeyboardState.target
+                    carKeyboardState = CarKeyboardState()
+                    if (target == CarKeyboardTarget.URL_BAR) {
+                        isEditingUrl = false
+                        onOpenUrl(urlBarText)
+                    } else {
+                        webView.evaluateJavascript(WebInputBridge.buildSubmitInputScript(), null)
+                    }
+                },
+                onTogglePasswordVisibility = {
+                    carKeyboardState = carKeyboardState.copy(
+                        isPasswordVisible = !carKeyboardState.isPasswordVisible
+                    )
+                },
+                onUseSystemKeyboard = {
+                    val target = carKeyboardState.target
+                    carKeyboardState = CarKeyboardState()
+                    if (target == CarKeyboardTarget.WEB_INPUT) {
+                        webView.evaluateJavascript(WebInputBridge.buildFocusActiveInputScript()) {
+                            requestSystemKeyboard(webView)
+                        }
+                    } else {
+                        keyboardController?.show()
+                    }
+                },
+                onDismiss = {
+                    carKeyboardState = CarKeyboardState()
+                }
+            )
+        }
     }
+}
+
+private fun requestSystemKeyboard(webView: WebView) {
+    webView.post {
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+        webView.requestFocus(View.FOCUS_DOWN)
+        val imm = webView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
+    }
+    webView.postDelayed({
+        webView.requestFocus(View.FOCUS_DOWN)
+        val imm = webView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
+    }, 180L)
 }
 
 private fun pollMediaState(
@@ -734,6 +953,8 @@ private fun pollMediaState(
                     durationSec = unwrapped.optDouble("duration", 0.0).takeIf { it.isFinite() } ?: 0.0,
                     isMuted = unwrapped.optBoolean("muted", false),
                     playbackRate = unwrapped.optDouble("rate", 1.0).toFloat().takeIf { it.isFinite() } ?: 1.0f,
+                    videoWidth = unwrapped.optInt("videoWidth", 0),
+                    videoHeight = unwrapped.optInt("videoHeight", 0),
                     videoTitle = unwrapped.optString("title", "")
                 )
             )
@@ -745,6 +966,7 @@ private fun aspectLabelRes(mode: VideoAspectMode): Int = when (mode) {
     VideoAspectMode.FIT -> R.string.browser_aspect_fit
     VideoAspectMode.FILL -> R.string.browser_aspect_fill
     VideoAspectMode.ZOOM -> R.string.browser_aspect_zoom
+    VideoAspectMode.MAX -> R.string.browser_aspect_max
 }
 
 @Composable
@@ -772,6 +994,8 @@ private fun BrowserTopControls(
     onToggleExpandVideo: () -> Unit,
     onToggleFillMode: () -> Unit,
     onToggleAdShield: () -> Unit,
+    onOpenCarKeyboard: () -> Unit,
+    isCarKeyboardOpen: Boolean,
     onCollapse: () -> Unit
 ) {
     Surface(
@@ -930,6 +1154,13 @@ private fun BrowserTopControls(
                         testTag = "browser_aspect_chip"
                     )
                 }
+                ToolbarChip(
+                    label = stringResource(R.string.browser_keyboard),
+                    icon = Icons.Rounded.Keyboard,
+                    isActive = isCarKeyboardOpen,
+                    onClick = onOpenCarKeyboard,
+                    testTag = "browser_keyboard_chip"
+                )
                 ToolbarChip(
                     label = stringResource(
                         if (isBookmarked) R.string.browser_bookmarked else R.string.browser_bookmark

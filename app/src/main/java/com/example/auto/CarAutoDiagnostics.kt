@@ -6,6 +6,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 
 /**
@@ -17,6 +18,7 @@ data class CarAutoDiagnostics(
     val supportsParkedAppsOs: Boolean,
     val carLauncherResolvable: Boolean,
     val hasGameCategory: Boolean,
+    val isIgnoringBatteryOptimizations: Boolean,
     val installerPackage: String?,
     val installerLabel: String,
     val androidVersionLabel: String
@@ -50,12 +52,16 @@ object CarAutoDiagnosticsHelper {
         val installerPkg = getInstallerPackage(pm, pkgName)
         val release = Build.VERSION.RELEASE ?: Build.VERSION.SDK_INT.toString()
 
+        val powerManager = context.getSystemService(PowerManager::class.java)
+        val ignoringBattery = powerManager?.isIgnoringBatteryOptimizations(pkgName) ?: false
+
         return CarAutoDiagnostics(
             androidAutoInstalled = autoVersion != null,
             androidAutoVersion = autoVersion,
             supportsParkedAppsOs = Build.VERSION.SDK_INT >= ANDROID_15_API,
             carLauncherResolvable = carLauncherOk,
             hasGameCategory = hasGameCat,
+            isIgnoringBatteryOptimizations = ignoringBattery,
             installerPackage = installerPkg,
             installerLabel = formatInstallerLabel(installerPkg),
             androidVersionLabel = "Android $release (API ${Build.VERSION.SDK_INT})"
@@ -65,6 +71,17 @@ object CarAutoDiagnosticsHelper {
     fun openAndroidAutoAppInfo(context: Context): Boolean {
         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.fromParts("package", ANDROID_AUTO_PACKAGE, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openOwnAppSettings(context: Context): Boolean {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         return runCatching {

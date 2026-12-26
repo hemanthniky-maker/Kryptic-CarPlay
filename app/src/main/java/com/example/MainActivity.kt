@@ -1,13 +1,23 @@
 package com.example
 
+import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.view.Display
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,14 +67,31 @@ import com.example.ui.theme.ParkPlayTheme
 import com.example.ui.theme.TealPrimary
 
 class MainActivity : ComponentActivity() {
+
+    private var playbackWakeLock: PowerManager.WakeLock? = null
+    private val touchRecoveryTick = mutableIntStateOf(0)
+    private var screenStateReceiver: BroadcastReceiver? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Allow car projection activity to stay interactive while the phone is locked,
+        // without forcing the phone screen back on.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+        }
 
         val darkBar = ObsidianBase.toArgb()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(darkBar),
             navigationBarStyle = SystemBarStyle.dark(darkBar)
         )
+
+        registerScreenStateReceiver()
 
         val appContainer = (application as ParkPlayApp).container
         val factory = ParkPlayViewModel.Factory(
@@ -75,10 +102,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             ParkPlayTheme {
                 val viewModel: ParkPlayViewModel = viewModel(factory = factory)
+                val isExternalCarDisplay = remember { isOnExternalDisplay() }
                 ParkPlayRoot(
                     viewModel = viewModel,
+                    isExternalCarDisplay = isExternalCarDisplay,
+                    touchRecoveryTick = touchRecoveryTick.intValue,
+                    onPlaybackWakeLockChanged = { shouldHold ->
+                        updatePlaybackWakeLock(shouldHold)
+                    },
                     onKeepScreenOnChanged = { keepOn ->
-                        if (keepOn) {
+                        if (keepOn && !isOnExternalDisplay()) {
                             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                         } else {
                             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -95,19 +128,12 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     onLandscapeLockChanged = { landscape ->
-                        val activeDisplay = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                            display
-                        } else {
-                            @Suppress("DEPRECATION")
-                            windowManager.defaultDisplay
-                        }
-                        val isOnExternalCarDisplay =
-                            activeDisplay?.displayId != null && activeDisplay.displayId != android.view.Display.DEFAULT_DISPLAY
+                        val isExternal = isOnExternalDisplay()
                         val supportsLandscape =
                             packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SCREEN_LANDSCAPE)
                         val supportsPortrait =
                             packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_SCREEN_PORTRAIT)
-                        if (!isOnExternalCarDisplay && supportsLandscape && supportsPortrait) {
+                        if (!isExternal && supportsLandscape && supportsPortrait) {
                             requestedOrientation = if (landscape) {
                                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                             } else {
@@ -119,11 +145,101 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            touchRecoveryTick.intValue++
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        touchRecoveryTick.intValue++
+    }
+
+    override fun onDestroy() {
+        unregisterScreenStateReceiver()
+        updatePlaybackWakeLock(false)
+        super.onDestroy()
+    }
+
+    private fun isOnExternalDisplay(): Boolean {
+        val dm = getSystemService(DisplayManager::class.java)
+        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            display
+        } else {
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay
+        }
+        if (activeDisplay != null && activeDisplay.displayId != Display.DEFAULT_DISPLAY) {
+            return true
+        }
+        return dm?.displays?.any { it.displayId != Display.DEFAULT_DISPLAY } == true &&
+            activeDisplay?.displayId != Display.DEFAULT_DISPLAY
+    }
+
+    @SuppressLint("WakelockTimeout")
+    private fun updatePlaybackWakeLock(shouldHold: Boolean) {
+        if (shouldHold) {
+            if (playbackWakeLock == null) {
+                val pm = getSystemService(PowerManager::class.java)
+                playbackWakeLock = pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "krypticplay:CarPlaybackWakeLock"
+                )?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (playbackWakeLock?.isHeld == false) {
+                playbackWakeLock?.acquire(6L * 60L * 60L * 1000L)
+            }
+        } else {
+            if (playbackWakeLock?.isHeld == true) {
+                runCatching { playbackWakeLock?.release() }
+            }
+        }
+    }
+
+    private fun registerScreenStateReceiver() {
+        if (screenStateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF,
+                    Intent.ACTION_SCREEN_ON,
+                    Intent.ACTION_USER_PRESENT -> {
+                        touchRecoveryTick.intValue++
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(receiver, filter)
+        }
+        screenStateReceiver = receiver
+    }
+
+    private fun unregisterScreenStateReceiver() {
+        val receiver = screenStateReceiver ?: return
+        runCatching { unregisterReceiver(receiver) }
+        screenStateReceiver = null
+    }
 }
 
 @Composable
 private fun ParkPlayRoot(
     viewModel: ParkPlayViewModel,
+    isExternalCarDisplay: Boolean,
+    touchRecoveryTick: Int,
+    onPlaybackWakeLockChanged: (Boolean) -> Unit,
     onKeepScreenOnChanged: (Boolean) -> Unit,
     onImmersiveModeChanged: (Boolean) -> Unit,
     onLandscapeLockChanged: (Boolean) -> Unit
@@ -144,7 +260,16 @@ private fun ParkPlayRoot(
     var showBookmarkDialog by remember { mutableStateOf(false) }
     var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }
 
-    // Apply keep-screen-on window flag whenever active in browser or configured
+    // Hold partial wake lock during active media session so playback continues with phone screen off
+    LaunchedEffect(browserState.hasStartedSession, browserState.isNativeFullscreen, browserState.isCinemaExpanded, isExternalCarDisplay) {
+        val keepCpuAwake = browserState.hasStartedSession ||
+            browserState.isNativeFullscreen ||
+            browserState.isCinemaExpanded ||
+            isExternalCarDisplay
+        onPlaybackWakeLockChanged(keepCpuAwake)
+    }
+
+    // Apply keep-screen-on window flag only on phone display (never force phone screen on in car)
     LaunchedEffect(settings.keepScreenOn, currentDest, browserState.isNativeFullscreen, browserState.isCinemaExpanded) {
         val shouldStayAwake = settings.keepScreenOn && (
             currentDest == AppDestination.BROWSER ||
@@ -227,6 +352,8 @@ private fun ParkPlayRoot(
                             val isBrowserVisible = currentDest == AppDestination.BROWSER
                             BrowserScreen(
                                 isVisible = isBrowserVisible,
+                                isExternalCarDisplay = isExternalCarDisplay,
+                                touchRecoveryTick = touchRecoveryTick,
                                 state = browserState,
                                 settings = settings,
                                 bookmarks = bookmarks,
