@@ -25,9 +25,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Shop
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -79,7 +79,7 @@ fun CarSetupGuideCard(
     val lifecycleOwner = LocalLifecycleOwner.current
     var diagnostics by remember { mutableStateOf(CarAutoDiagnosticsHelper.collect(context)) }
 
-    // Refresh checks when returning from Android Auto App Info or Play Store
+    // Refresh checks when returning from Android Auto App Info
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -94,16 +94,8 @@ fun CarSetupGuideCard(
         diagnostics = CarAutoDiagnosticsHelper.collect(context)
     }
 
-    val statusTint = if (diagnostics.allManifestChecksPassed && !diagnostics.hasInstallerWarning) {
-        TealPrimary
-    } else {
-        AmberParked
-    }
-    val statusContainer = if (diagnostics.allManifestChecksPassed && !diagnostics.hasInstallerWarning) {
-        TealContainer
-    } else {
-        AmberContainer
-    }
+    val statusTint = if (diagnostics.allParkedChecksPassed) TealPrimary else AmberParked
+    val statusContainer = if (diagnostics.allParkedChecksPassed) TealContainer else AmberContainer
 
     Surface(
         color = ConsoleSurface,
@@ -182,16 +174,6 @@ fun CarSetupGuideCard(
                                 ).show()
                             }
                         },
-                        onOpenPlayStore = {
-                            val opened = CarAutoDiagnosticsHelper.openPlayStore(context)
-                            if (!opened) {
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.guide_play_unavailable),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        },
                         onRefresh = refreshDiagnostics
                     )
 
@@ -249,18 +231,6 @@ private fun DiagnosticsSection(diagnostics: CarAutoDiagnostics) {
         stringResource(R.string.guide_check_aa_missing)
     }
 
-    val installerSubtitle = buildString {
-        append(diagnostics.installerLabel)
-        append(" • ")
-        append(
-            if (diagnostics.isPlayStoreInstaller) {
-                stringResource(R.string.guide_check_installer_play)
-            } else {
-                stringResource(R.string.guide_check_installer_sideload)
-            }
-        )
-    }
-
     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -282,53 +252,77 @@ private fun DiagnosticsSection(diagnostics: CarAutoDiagnostics) {
         }
 
         DiagnosticRow(
-            shape = expressiveGroupShape(0, 4),
+            shape = expressiveGroupShape(0, 5),
             label = stringResource(R.string.guide_check_aa_installed),
             detail = aaSubtitle,
-            passed = diagnostics.androidAutoInstalled,
+            status = if (diagnostics.androidAutoInstalled) CheckStatus.PASS else CheckStatus.WARN,
             testTag = "diag_android_auto"
         )
         DiagnosticRow(
-            shape = expressiveGroupShape(1, 4),
-            label = stringResource(R.string.guide_check_car_service),
+            shape = expressiveGroupShape(1, 5),
+            label = stringResource(R.string.guide_check_os_parked),
             detail = stringResource(
-                if (diagnostics.carAppServiceResolvable) R.string.guide_check_registered else R.string.guide_check_missing
+                if (diagnostics.supportsParkedAppsOs) R.string.guide_check_os_supported else R.string.guide_check_os_unsupported
             ),
-            passed = diagnostics.carAppServiceResolvable,
-            testTag = "diag_car_service"
+            status = if (diagnostics.supportsParkedAppsOs) CheckStatus.PASS else CheckStatus.WARN,
+            testTag = "diag_os_version"
         )
         DiagnosticRow(
-            shape = expressiveGroupShape(2, 4),
+            shape = expressiveGroupShape(2, 5),
             label = stringResource(R.string.guide_check_car_launcher),
             detail = stringResource(
                 if (diagnostics.carLauncherResolvable) R.string.guide_check_registered else R.string.guide_check_missing
             ),
-            passed = diagnostics.carLauncherResolvable,
+            status = if (diagnostics.carLauncherResolvable) CheckStatus.PASS else CheckStatus.WARN,
             testTag = "diag_car_launcher"
         )
         DiagnosticRow(
-            shape = expressiveGroupShape(3, 4),
+            shape = expressiveGroupShape(3, 5),
+            label = stringResource(R.string.guide_check_game_category),
+            detail = stringResource(
+                if (diagnostics.hasGameCategory) R.string.guide_check_game_enabled else R.string.guide_check_missing
+            ),
+            monoBadge = if (diagnostics.hasGameCategory) "appCategory=\"game\"" else null,
+            status = if (diagnostics.hasGameCategory) CheckStatus.PASS else CheckStatus.WARN,
+            testTag = "diag_game_category"
+        )
+        DiagnosticRow(
+            shape = expressiveGroupShape(4, 5),
             label = stringResource(R.string.guide_check_installer),
-            detail = installerSubtitle,
-            monoBadge = diagnostics.installerPackage ?: "no-installer",
-            passed = diagnostics.isPlayStoreInstaller,
+            detail = diagnostics.installerLabel,
+            monoBadge = diagnostics.installerPackage ?: "direct-install",
+            status = CheckStatus.INFO,
             testTag = "diag_installer"
         )
     }
 }
+
+private enum class CheckStatus { PASS, WARN, INFO }
 
 @Composable
 private fun DiagnosticRow(
     shape: RoundedCornerShape,
     label: String,
     detail: String,
-    passed: Boolean,
+    status: CheckStatus,
     testTag: String,
     monoBadge: String? = null
 ) {
-    val accent = if (passed) TealPrimary else AmberParked
-    val chipBg = if (passed) TealContainer else AmberContainer
-    val statusIcon = if (passed) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber
+    val accent = when (status) {
+        CheckStatus.PASS -> TealPrimary
+        CheckStatus.WARN -> AmberParked
+        CheckStatus.INFO -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val chipBg = when (status) {
+        CheckStatus.PASS -> TealContainer
+        CheckStatus.WARN -> AmberContainer
+        CheckStatus.INFO -> ConsoleSurface
+    }
+    val statusIcon = when (status) {
+        CheckStatus.PASS -> Icons.Rounded.CheckCircle
+        CheckStatus.WARN -> Icons.Rounded.WarningAmber
+        CheckStatus.INFO -> Icons.Outlined.Info
+    }
 
     Surface(
         color = ConsoleSurfaceHigh,
@@ -386,7 +380,6 @@ private fun DiagnosticRow(
 @Composable
 private fun QuickActionRow(
     onOpenAppInfo: () -> Unit,
-    onOpenPlayStore: () -> Unit,
     onRefresh: () -> Unit
 ) {
     Row(
@@ -402,14 +395,6 @@ private fun QuickActionRow(
             contentColor = ObsidianBase,
             onClick = onOpenAppInfo,
             testTag = "guide_open_aa_info"
-        )
-        GuideActionPill(
-            icon = Icons.Outlined.Shop,
-            label = stringResource(R.string.guide_action_play_store),
-            containerColor = ConsoleSurfaceHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            onClick = onOpenPlayStore,
-            testTag = "guide_open_play_store"
         )
         GuideActionPill(
             icon = Icons.Outlined.Refresh,
