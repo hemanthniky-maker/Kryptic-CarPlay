@@ -1,4 +1,4 @@
-name: Build ParkPlay APK
+name: Build krypticplay APK
 
 on:
   push:
@@ -47,9 +47,16 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
+      - name: Name krypticplay APK
+        run: |
+          mkdir -p dist-apk
+          APK_PATH="$(find app/build/outputs/apk/debug -maxdepth 1 -name '*.apk' | head -n 1)"
+          if [ -z "$APK_PATH" ]; then echo "No APK found"; exit 1; fi
+          cp "$APK_PATH" dist-apk/krypticplay-v1.0-debug.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ParkPlay-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: krypticplay-debug-apk
+          path: dist-apk/krypticplay-v1.0-debug.apk
           if-no-files-found: error
