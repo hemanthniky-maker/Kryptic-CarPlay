@@ -55,7 +55,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
@@ -65,6 +67,7 @@ import com.example.ui.theme.AmberParked
 import com.example.ui.theme.ConsoleSurface
 import com.example.ui.theme.ConsoleSurfaceHigh
 import com.example.ui.theme.ObsidianBase
+import com.example.ui.theme.OxaniumFontFamily
 import com.example.ui.theme.TealContainer
 import com.example.ui.theme.TealPrimary
 import com.example.ui.theme.expressiveSpring
@@ -231,19 +234,49 @@ fun ParkPlayBrandIcon(
     size: Dp = 36.dp,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        contentAlignment = Alignment.Center,
+    Image(
+        painter = painterResource(R.drawable.ic_krypticplay_symbol),
+        contentDescription = stringResource(R.string.app_name),
+        contentScale = ContentScale.Fit,
+        modifier = modifier.size(size)
+    )
+}
+
+/**
+ * Borderless krypticplay symbol paired with the geometric Oxanium wordmark.
+ */
+@Composable
+fun KrypticBrandLockup(
+    symbolSize: Dp = 34.dp,
+    fontSize: TextUnit = 26.sp,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = modifier
-            .size(size)
-            .clip(RoundedCornerShape(size * 0.30f))
-            .background(Color(0xFF010101))
     ) {
-        Image(
-            painter = painterResource(R.drawable.ic_krypticplay_fg_1798254875906),
-            contentDescription = stringResource(R.string.app_name),
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(size)
-        )
+        ParkPlayBrandIcon(size = symbolSize)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "kryptic",
+                fontFamily = OxaniumFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = fontSize,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 1
+            )
+            Text(
+                text = "play",
+                fontFamily = OxaniumFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = fontSize,
+                letterSpacing = 0.6.sp,
+                color = TealPrimary,
+                maxLines = 1
+            )
+        }
     }
 }
 
@@ -290,22 +323,12 @@ fun ParkedSafetyDialog(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier.padding(horizontal = 28.dp, vertical = 30.dp)
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(AmberContainer)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DirectionsCar,
-                        contentDescription = null,
-                        tint = AmberParked,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
+                KrypticBrandLockup(
+                    symbolSize = 36.dp,
+                    fontSize = 24.sp
+                )
 
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
                     text = stringResource(R.string.safety_title),

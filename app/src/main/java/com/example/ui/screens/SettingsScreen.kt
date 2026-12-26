@@ -55,10 +55,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AppSettings
 import com.example.data.SearchEngine
 import com.example.ui.components.CarSetupGuideCard
+import com.example.ui.components.KrypticBrandLockup
 import com.example.ui.theme.AmberParked
 import com.example.ui.theme.ConsoleSurface
 import com.example.ui.theme.ConsoleSurfaceHigh
@@ -102,11 +104,21 @@ fun SettingsScreen(
             .windowInsetsPadding(WindowInsets.statusBars)
     ) {
         item {
-            Text(
-                text = stringResource(R.string.settings_title),
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onBackground
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_title),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                KrypticBrandLockup(
+                    symbolSize = 24.dp,
+                    fontSize = 18.sp
+                )
+            }
         }
 
         // Collapsible Android Auto Diagnostics & Setup Guide

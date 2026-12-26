@@ -27,6 +27,14 @@ val JetBrainsMonoFontFamily = FontFamily(
     Font(R.font.jetbrains_mono, FontWeight.Medium)
 )
 
+// Geometric cyber-tech display font paired exclusively with the krypticplay symbol wordmark
+val OxaniumFontFamily = FontFamily(
+    Font(R.font.oxanium, FontWeight.Normal),
+    Font(R.font.oxanium, FontWeight.Medium),
+    Font(R.font.oxanium, FontWeight.SemiBold),
+    Font(R.font.oxanium, FontWeight.Bold)
+)
+
 // Material 3 Expressive type hierarchy — bolder display contrast, airy minimal body text
 val ParkPlayTypography = Typography(
     displaySmall = TextStyle(

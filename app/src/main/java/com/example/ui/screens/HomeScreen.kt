@@ -74,6 +74,7 @@ import com.example.R
 import com.example.data.BookmarkCategory
 import com.example.data.BookmarkEntity
 import com.example.data.HistoryEntity
+import com.example.ui.components.KrypticBrandLockup
 import com.example.ui.components.ParkedBadgePill
 import com.example.ui.theme.AmberParked
 import com.example.ui.theme.ConsoleSurface
@@ -120,16 +121,15 @@ fun HomeScreen(
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.statusBars)
         ) {
-            // Minimal Expressive Header
+            // Minimal Expressive Header with borderless krypticplay logo & Oxanium wordmark
             item {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onBackground,
+                    KrypticBrandLockup(
+                        symbolSize = 36.dp,
                         modifier = Modifier.weight(1f)
                     )
                     ParkedBadgePill()

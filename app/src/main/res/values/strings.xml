@@ -41,6 +41,7 @@
     <string name="browser_exit_fullscreen">Exit fullscreen</string>
     <string name="browser_aspect_fit">Fit</string>
     <string name="browser_aspect_fill">Fill</string>
+    <string name="browser_aspect_zoom">Zoom</string>
     <string name="browser_hide_controls">Hide bar</string>
     <string name="browser_show_controls">Controls</string>
     <string name="browser_blocked_redirect">Blocked external app redirect to keep playback here</string>

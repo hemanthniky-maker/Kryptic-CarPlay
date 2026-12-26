@@ -11,6 +11,7 @@ import com.example.data.ParkPlayRepository
 import com.example.data.SearchEngine
 import com.example.data.SettingsRepository
 import com.example.util.UrlUtils
+import com.example.util.VideoAspectMode
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -30,8 +31,8 @@ sealed interface BrowserCommand {
     data object Reload : BrowserCommand
     data object Stop : BrowserCommand
     data class SetDesktopMode(val enabled: Boolean) : BrowserCommand
-    data class ToggleExpandVideo(val coverFill: Boolean) : BrowserCommand
-    data class SetVideoFillMode(val coverFill: Boolean) : BrowserCommand
+    data class ToggleExpandVideo(val aspectMode: VideoAspectMode) : BrowserCommand
+    data class SetVideoAspectMode(val aspectMode: VideoAspectMode) : BrowserCommand
     data object ClearCache : BrowserCommand
     data object ClearCookies : BrowserCommand
 }
@@ -46,7 +47,7 @@ data class BrowserUiState(
     val isDesktopMode: Boolean = false,
     val isNativeFullscreen: Boolean = false,
     val isCinemaExpanded: Boolean = false,
-    val isVideoCoverFill: Boolean = false,
+    val videoAspectMode: VideoAspectMode = VideoAspectMode.FILL,
     val isToolbarCollapsed: Boolean = false,
     val blockedAdsCount: Int = 0,
     val errorMessage: String? = null,
@@ -160,7 +161,7 @@ class ParkPlayViewModel(
     }
 
     fun toggleExpandVideo() {
-        _browserCommands.tryEmit(BrowserCommand.ToggleExpandVideo(_browserState.value.isVideoCoverFill))
+        _browserCommands.tryEmit(BrowserCommand.ToggleExpandVideo(_browserState.value.videoAspectMode))
     }
 
     fun onCinemaModeResult(expanded: Boolean) {
@@ -178,9 +179,9 @@ class ParkPlayViewModel(
     }
 
     fun toggleVideoFillMode() {
-        val nextCover = !_browserState.value.isVideoCoverFill
-        _browserState.update { it.copy(isVideoCoverFill = nextCover) }
-        _browserCommands.tryEmit(BrowserCommand.SetVideoFillMode(nextCover))
+        val nextMode = _browserState.value.videoAspectMode.next()
+        _browserState.update { it.copy(videoAspectMode = nextMode) }
+        _browserCommands.tryEmit(BrowserCommand.SetVideoAspectMode(nextMode))
     }
 
     fun setToolbarCollapsed(collapsed: Boolean) {

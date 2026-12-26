@@ -76,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,6 +106,7 @@ import com.example.ui.theme.TealContainer
 import com.example.ui.theme.TealPrimary
 import com.example.util.AdBlocker
 import com.example.util.UrlUtils
+import com.example.util.VideoAspectMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
 import java.util.concurrent.atomic.AtomicBoolean
@@ -158,6 +160,8 @@ fun BrowserScreen(
     // Hold custom HTML5 fullscreen video view + callback
     var customVideoView by remember { mutableStateOf<View?>(null) }
     var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var showFullscreenPill by remember { mutableStateOf(true) }
+    val latestAspectMode by rememberUpdatedState(state.videoAspectMode)
 
     // Retain single WebView instance across recompositions & tab switches
     val webView = remember {
@@ -166,7 +170,7 @@ fun BrowserScreen(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(android.graphics.Color.parseColor("#0A0D12"))
+            setBackgroundColor(android.graphics.Color.parseColor("#0A0B0E"))
             isFocusable = true
             isFocusableInTouchMode = true
 
@@ -313,13 +317,24 @@ fun BrowserScreen(
                 }
                 customVideoView = view
                 customViewCallback = callback
+                showFullscreenPill = true
                 onNativeFullscreenChanged(true)
+                val mode = latestAspectMode
+                val aspectScript = UrlUtils.buildApplyAspectScript(mode)
+                webView.evaluateJavascript(aspectScript, null)
+                // Re-apply shortly after YouTube's fullscreen JS finishes resizing the <video> tag
+                webView.postDelayed({
+                    if (customVideoView != null) {
+                        webView.evaluateJavascript(UrlUtils.buildApplyAspectScript(latestAspectMode), null)
+                    }
+                }, 300L)
             }
 
             override fun onHideCustomView() {
                 customVideoView = null
                 customViewCallback?.onCustomViewHidden()
                 customViewCallback = null
+                webView.evaluateJavascript(UrlUtils.buildClearAspectScript(), null)
                 onNativeFullscreenChanged(false)
             }
         }
@@ -357,7 +372,7 @@ fun BrowserScreen(
                     }
                 }
                 is BrowserCommand.ToggleExpandVideo -> {
-                    val script = UrlUtils.buildExpandVideoScript(command.coverFill)
+                    val script = UrlUtils.buildExpandVideoScript(command.aspectMode)
                     webView.evaluateJavascript(script) { result ->
                         when {
                             result?.contains("EXPANDED") == true -> onCinemaModeResult(true)
@@ -369,8 +384,8 @@ fun BrowserScreen(
                         }
                     }
                 }
-                is BrowserCommand.SetVideoFillMode -> {
-                    webView.evaluateJavascript(UrlUtils.buildUpdateFitScript(command.coverFill), null)
+                is BrowserCommand.SetVideoAspectMode -> {
+                    webView.evaluateJavascript(UrlUtils.buildApplyAspectScript(command.aspectMode), null)
                 }
                 BrowserCommand.ClearCache -> {
                     webView.clearCache(true)
@@ -394,6 +409,14 @@ fun BrowserScreen(
         }
     }
 
+    // Auto-collapse native fullscreen floating pill after a short idle window
+    LaunchedEffect(customVideoView, showFullscreenPill, state.videoAspectMode) {
+        if (customVideoView != null && showFullscreenPill) {
+            delay(4000L)
+            showFullscreenPill = false
+        }
+    }
+
     // Handle Android Back cleanly only when Browser tab is visible
     BackHandler(enabled = isVisible) {
         when {
@@ -402,6 +425,7 @@ fun BrowserScreen(
                 customVideoView = null
                 customViewCallback = null
                 cb?.onCustomViewHidden()
+                webView.evaluateJavascript(UrlUtils.buildClearAspectScript(), null)
                 onNativeFullscreenChanged(false)
             }
             state.isCinemaExpanded -> {
@@ -441,7 +465,7 @@ fun BrowserScreen(
                     isDesktopMode = state.isDesktopMode,
                     isBookmarked = isBookmarked,
                     isCinemaExpanded = state.isCinemaExpanded,
-                    isVideoCoverFill = state.isVideoCoverFill,
+                    videoAspectMode = state.videoAspectMode,
                     isLandscapeLocked = isLandscapeLocked,
                     isAdShieldEnabled = settings.adBlockerEnabled,
                     blockedAdsCount = state.blockedAdsCount,
@@ -526,9 +550,7 @@ fun BrowserScreen(
             ) {
                 if (state.isCinemaExpanded) {
                     FloatingControlPill(
-                        label = stringResource(
-                            if (state.isVideoCoverFill) R.string.browser_aspect_fill else R.string.browser_aspect_fit
-                        ),
+                        label = stringResource(aspectLabelRes(state.videoAspectMode)),
                         icon = Icons.Rounded.AspectRatio,
                         accent = TealPrimary,
                         onClick = onToggleVideoFillMode,
@@ -554,36 +576,102 @@ fun BrowserScreen(
 
         // Native HTML5 Fullscreen Video Overlay (used by YouTube fullscreen button)
         if (customVideoView != null) {
-            AndroidView(
-                factory = { ctx ->
-                    FrameLayout(ctx).apply {
-                        setBackgroundColor(android.graphics.Color.BLACK)
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                    }
-                },
-                update = { container ->
-                    val video = customVideoView
-                    container.removeAllViews()
-                    if (video != null) {
-                        (video.parent as? ViewGroup)?.removeView(video)
-                        container.addView(
-                            video,
-                            FrameLayout.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        )
-                    }
-                },
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black)
-            )
+            ) {
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                        }
+                    },
+                    update = { container ->
+                        val video = customVideoView
+                        container.removeAllViews()
+                        if (video != null) {
+                            (video.parent as? ViewGroup)?.removeView(video)
+                            container.addView(
+                                video,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                // Non-blocking floating Fit / Fill / Zoom + Exit controls over native fullscreen
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(12.dp)
+                ) {
+                    if (showFullscreenPill) {
+                        FloatingControlPill(
+                            label = stringResource(aspectLabelRes(state.videoAspectMode)),
+                            icon = Icons.Rounded.AspectRatio,
+                            accent = TealPrimary,
+                            onClick = {
+                                showFullscreenPill = true
+                                onToggleVideoFillMode()
+                            },
+                            testTag = "native_fs_aspect_button"
+                        )
+                        FloatingControlPill(
+                            label = stringResource(R.string.browser_exit_fullscreen),
+                            icon = Icons.Rounded.FullscreenExit,
+                            accent = AmberParked,
+                            onClick = {
+                                val cb = customViewCallback
+                                customVideoView = null
+                                customViewCallback = null
+                                cb?.onCustomViewHidden()
+                                webView.evaluateJavascript(UrlUtils.buildClearAspectScript(), null)
+                                onNativeFullscreenChanged(false)
+                            },
+                            testTag = "native_fs_exit_button"
+                        )
+                    } else {
+                        Surface(
+                            color = ObsidianBase.copy(alpha = 0.58f),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable { showFullscreenPill = true }
+                                .testTag("native_fs_restore_pill")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AspectRatio,
+                                    contentDescription = stringResource(aspectLabelRes(state.videoAspectMode)),
+                                    tint = TealPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
+}
+
+private fun aspectLabelRes(mode: VideoAspectMode): Int = when (mode) {
+    VideoAspectMode.FIT -> R.string.browser_aspect_fit
+    VideoAspectMode.FILL -> R.string.browser_aspect_fill
+    VideoAspectMode.ZOOM -> R.string.browser_aspect_zoom
 }
 
 @Composable
@@ -595,7 +683,7 @@ private fun BrowserTopControls(
     isDesktopMode: Boolean,
     isBookmarked: Boolean,
     isCinemaExpanded: Boolean,
-    isVideoCoverFill: Boolean,
+    videoAspectMode: VideoAspectMode,
     isLandscapeLocked: Boolean,
     isAdShieldEnabled: Boolean,
     blockedAdsCount: Int,
@@ -762,11 +850,9 @@ private fun BrowserTopControls(
                 )
                 if (isCinemaExpanded) {
                     ToolbarChip(
-                        label = stringResource(
-                            if (isVideoCoverFill) R.string.browser_aspect_fill else R.string.browser_aspect_fit
-                        ),
+                        label = stringResource(aspectLabelRes(videoAspectMode)),
                         icon = Icons.Rounded.AspectRatio,
-                        isActive = isVideoCoverFill,
+                        isActive = videoAspectMode != VideoAspectMode.FIT,
                         onClick = onToggleFillMode,
                         testTag = "browser_aspect_chip"
                     )
