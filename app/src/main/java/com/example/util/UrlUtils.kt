@@ -32,7 +32,7 @@ object UrlUtils {
 
     fun resolveInput(raw: String, searchEngine: SearchEngine): String {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return YOUTUBE_MOBILE_URL
+        if (trimmed.isEmpty()) return ""
 
         val lower = trimmed.lowercase()
         if (lower.startsWith("http://") || lower.startsWith("https://")) {
@@ -47,6 +47,27 @@ object UrlUtils {
 
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
         return "${searchEngine.searchPrefix}$encoded"
+    }
+
+    fun isDrmStreamingSite(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.contains("netflix.com") ||
+            lower.contains("tv.apple.com") ||
+            lower.contains("primevideo.com") ||
+            lower.contains("hotstar.com")
+    }
+
+    fun smartDesktopModeForUrl(url: String, defaultDesktop: Boolean): Boolean {
+        val lower = url.lowercase()
+        return when {
+            lower.contains("music.youtube.com") -> false
+            lower.contains("youtube.com") -> false
+            lower.contains("netflix.com") ||
+                lower.contains("tv.apple.com") ||
+                lower.contains("primevideo.com") ||
+                lower.contains("hotstar.com") -> true
+            else -> defaultDesktop
+        }
     }
 
     fun isAllowedWebScheme(url: String): Boolean {

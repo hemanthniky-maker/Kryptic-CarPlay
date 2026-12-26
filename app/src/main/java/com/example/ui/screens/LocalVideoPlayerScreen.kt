@@ -87,17 +87,14 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
-import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
-import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.example.R
@@ -120,11 +117,6 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 
 private enum class ActivePlayerMenu { NONE, AUDIO, SUBTITLES, ASPECT, SPEED }
-private enum class VideoDecoderMode { HW_PLUS, SW }
-
-private fun isHighResVideo(width: Int, height: Int): Boolean {
-    return maxOf(width, height) >= 2500 || minOf(width, height) >= 1400
-}
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -140,10 +132,7 @@ fun LocalVideoPlayerScreen(
     val context = LocalContext.current
     val subtitleLoadedMsg = stringResource(R.string.player_subtitle_loaded)
     val subtitleErrorMsg = stringResource(R.string.player_subtitle_error)
-    val switchedToSwMsg = stringResource(R.string.player_decoder_switched_sw)
-    val switchedToHwMsg = stringResource(R.string.player_decoder_switched_hw)
-    val auto4kSwMsg = stringResource(R.string.player_decoder_auto_4k_sw)
-    val heavy4kTipMsg = stringResource(R.string.player_heavy_4k_tip)
+    val unsupportedFormatBody = stringResource(R.string.player_error_unsupported_body)
 
     var activeMenu by remember { mutableStateOf(ActivePlayerMenu.NONE) }
     var hudVisible by remember { mutableStateOf(true) }
@@ -163,13 +152,6 @@ fun LocalVideoPlayerScreen(
     var durationMs by remember { mutableLongStateOf(video.durationMs) }
     var errorText by remember { mutableStateOf<String?>(null) }
 
-    // Snapdragon 695 & similar SoCs reject 4K in hardware MediaCodec: start 4K/2K straight in FFmpeg SW mode
-    val initialDecoder = remember(video.uriString) {
-        if (isHighResVideo(video.width, video.height)) VideoDecoderMode.SW else VideoDecoderMode.HW_PLUS
-    }
-    var decoderMode by remember(video.uriString) { mutableStateOf(initialDecoder) }
-    var didAutoFallbackToSw by remember(video.uriString) { mutableStateOf(initialDecoder == VideoDecoderMode.SW) }
-    var didShowHeavy4kTip by remember(video.uriString) { mutableStateOf(false) }
     var resumePlayWhenReady by remember(video.uriString) { mutableStateOf(true) }
     var retryNonce by remember(video.uriString) { mutableIntStateOf(0) }
 
@@ -187,21 +169,9 @@ fun LocalVideoPlayerScreen(
         interactionTick++
     }
 
-    LaunchedEffect(video.uriString) {
-        if (initialDecoder == VideoDecoderMode.SW) {
-            onToastMessage(auto4kSwMsg)
-        }
-    }
-
-    val exoPlayer = remember(video.uriString, decoderMode, retryNonce) {
-        val renderersFactory = NextRenderersFactory(context)
-            .setExtensionRendererMode(
-                if (decoderMode == VideoDecoderMode.SW) {
-                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-                } else {
-                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                }
-            )
+    val exoPlayer = remember(video.uriString, retryNonce) {
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
             .setEnableDecoderFallback(true)
         val trackSelector = DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
@@ -209,7 +179,7 @@ fun LocalVideoPlayerScreen(
                 .setExceedRendererCapabilitiesIfNecessary(true)
                 .build()
         }
-        // Fast-start LoadControl so 4K SW decoding doesn't stall filling 2.5s before Frame 1
+        // Fast-start LoadControl so playback starts promptly once buffers are ready
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 10_000,
@@ -340,46 +310,12 @@ fun LocalVideoPlayerScreen(
                 refreshTracksFromPlayer(exoPlayer)
             }
 
-            override fun onVideoSizeChanged(videoSize: VideoSize) {
-                // If an unknown-resolution file turns out to be 4K/2K in HW+, switch straight to SW
-                if (decoderMode == VideoDecoderMode.HW_PLUS && !didAutoFallbackToSw &&
-                    isHighResVideo(videoSize.width, videoSize.height)
-                ) {
-                    didAutoFallbackToSw = true
-                    currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                    resumePlayWhenReady = exoPlayer.playWhenReady
-                    decoderMode = VideoDecoderMode.SW
-                    onToastMessage(auto4kSwMsg)
-                }
-            }
-
             override fun onPlayerError(error: PlaybackException) {
-                if (decoderMode == VideoDecoderMode.HW_PLUS && !didAutoFallbackToSw) {
-                    didAutoFallbackToSw = true
-                    currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                    resumePlayWhenReady = exoPlayer.playWhenReady
-                    decoderMode = VideoDecoderMode.SW
-                    onToastMessage(switchedToSwMsg)
-                } else {
-                    errorText = error.localizedMessage ?: "Unsupported video format or corrupted file"
-                    hudVisible = true
-                }
-            }
-        }
-        val analyticsListener = object : AnalyticsListener {
-            override fun onDroppedVideoFrames(
-                eventTime: AnalyticsListener.EventTime,
-                droppedFrames: Int,
-                elapsedMs: Long
-            ) {
-                if (decoderMode == VideoDecoderMode.SW && !didShowHeavy4kTip && droppedFrames >= 25) {
-                    didShowHeavy4kTip = true
-                    onToastMessage(heavy4kTipMsg)
-                }
+                errorText = unsupportedFormatBody
+                hudVisible = true
             }
         }
         exoPlayer.addListener(listener)
-        exoPlayer.addAnalyticsListener(analyticsListener)
 
         onDispose {
             val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -390,7 +326,6 @@ fun LocalVideoPlayerScreen(
                 exoPlayer.duration.takeIf { it > 0L } ?: durationMs,
                 externalSubtitleUri?.toString()
             )
-            exoPlayer.removeAnalyticsListener(analyticsListener)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -556,7 +491,6 @@ fun LocalVideoPlayerScreen(
                     modifier = Modifier.size(48.dp)
                 )
                 if (bufferingElapsedSec >= 8 && !hasRenderedFirstFrame) {
-                    val modeText = if (decoderMode == VideoDecoderMode.SW) "SW" else "HW+"
                     val resText = video.resolutionLabel ?: "${video.width}×${video.height}"
                     Surface(
                         color = ObsidianBase.copy(alpha = 0.90f),
@@ -568,7 +502,7 @@ fun LocalVideoPlayerScreen(
                             modifier = Modifier.padding(16.dp)
                         ) {
                             Text(
-                                text = "Still $playerStateLabel (${bufferingElapsedSec}s) · $resText · $modeText",
+                                text = "Still $playerStateLabel (${bufferingElapsedSec}s) · $resText",
                                 style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                                 color = AmberParked
                             )
@@ -576,26 +510,6 @@ fun LocalVideoPlayerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Button(
-                                    onClick = {
-                                        currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
-                                        resumePlayWhenReady = true
-                                        didAutoFallbackToSw = true
-                                        decoderMode = if (decoderMode == VideoDecoderMode.SW) {
-                                            VideoDecoderMode.HW_PLUS
-                                        } else {
-                                            VideoDecoderMode.SW
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = TealPrimary, contentColor = OnTeal),
-                                    shape = CircleShape,
-                                    modifier = Modifier.height(48.dp)
-                                ) {
-                                    Text(
-                                        text = if (decoderMode == VideoDecoderMode.SW) "Try HW+" else "Try SW",
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
                                 if (externalSubtitleUri != null) {
                                     Button(
                                         onClick = {
@@ -615,11 +529,11 @@ fun LocalVideoPlayerScreen(
                                         resumePlayWhenReady = true
                                         retryNonce++
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = ObsidianBase, contentColor = Color.White),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TealPrimary, contentColor = OnTeal),
                                     shape = CircleShape,
                                     modifier = Modifier.height(48.dp)
                                 ) {
-                                    Text("Retry")
+                                    Text("Retry", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -854,32 +768,6 @@ fun LocalVideoPlayerScreen(
                                 )
                             }
                         }
-
-                        LocalHudPillButton(
-                            label = stringResource(
-                                if (decoderMode == VideoDecoderMode.SW) R.string.player_decoder_sw else R.string.player_decoder_hw
-                            ),
-                            icon = null,
-                            isActive = decoderMode == VideoDecoderMode.SW,
-                            accent = TealPrimary,
-                            onClick = {
-                                bumpAutoHide()
-                                val posNow = exoPlayer.currentPosition.coerceAtLeast(0L)
-                                currentPosMs = posNow
-                                resumePlayWhenReady = exoPlayer.playWhenReady
-                                didAutoFallbackToSw = true
-                                val nextMode = if (decoderMode == VideoDecoderMode.SW) {
-                                    VideoDecoderMode.HW_PLUS
-                                } else {
-                                    VideoDecoderMode.SW
-                                }
-                                decoderMode = nextMode
-                                onToastMessage(
-                                    if (nextMode == VideoDecoderMode.SW) switchedToSwMsg else switchedToHwMsg
-                                )
-                            },
-                            testTag = "local_player_decoder_button"
-                        )
 
                         LocalHudPillButton(
                             label = stringResource(R.string.player_audio_tracks),

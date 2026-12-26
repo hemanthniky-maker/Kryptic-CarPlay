@@ -12,8 +12,8 @@ enum class BookmarkCategory(val label: String) {
 }
 
 enum class SearchEngine(val label: String, val searchPrefix: String) {
-    YOUTUBE("YouTube", "https://m.youtube.com/results?search_query="),
     GOOGLE("Google", "https://www.google.com/search?q="),
+    YOUTUBE("YouTube", "https://m.youtube.com/results?search_query="),
     DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q=")
 }
 
@@ -52,7 +52,7 @@ data class AppSettings(
     val blockExternalRedirects: Boolean = true,
     val autoHideToolbar: Boolean = true,
     val adBlockerEnabled: Boolean = true,
-    val searchEngine: SearchEngine = SearchEngine.YOUTUBE,
+    val searchEngine: SearchEngine = SearchEngine.GOOGLE,
     val safetyAcknowledged: Boolean = false,
     val lastUrl: String = ""
 )

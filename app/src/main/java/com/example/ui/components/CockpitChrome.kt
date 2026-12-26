@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -84,9 +86,7 @@ private data class NavItemSpec(
 
 private val navItems = listOf(
     NavItemSpec(AppDestination.HOME, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
-    NavItemSpec(AppDestination.BROWSER, R.string.nav_browser, Icons.Rounded.PlayCircle, Icons.Outlined.PlayCircle, "nav_browser"),
     NavItemSpec(AppDestination.VIDEOS, R.string.nav_videos, Icons.Rounded.VideoLibrary, Icons.Outlined.VideoLibrary, "nav_videos"),
-    NavItemSpec(AppDestination.LIBRARY, R.string.nav_library, Icons.Rounded.Bookmarks, Icons.Outlined.Bookmarks, "nav_library"),
     NavItemSpec(AppDestination.SETTINGS, R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings")
 )
 
@@ -103,7 +103,7 @@ fun ParkPlayBottomBar(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout))
             .padding(horizontal = 20.dp, vertical = 10.dp)
     ) {
         Surface(
@@ -182,8 +182,11 @@ fun ParkPlayNavRail(
         containerColor = ConsoleSurface,
         modifier = modifier
             .fillMaxHeight()
-            .windowInsetsPadding(WindowInsets.statusBars)
-            .windowInsetsPadding(WindowInsets.navigationBars),
+            .windowInsetsPadding(
+                WindowInsets.statusBars
+                    .union(WindowInsets.navigationBars)
+                    .union(WindowInsets.displayCutout)
+            ),
         header = {
             Spacer(modifier = Modifier.height(8.dp))
             ParkPlayBrandIcon(size = 36.dp)

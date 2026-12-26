@@ -56,7 +56,6 @@ import com.example.ui.components.ParkedSafetyDialog
 import androidx.compose.ui.platform.LocalContext
 import com.example.ui.screens.BrowserScreen
 import com.example.ui.screens.HomeScreen
-import com.example.ui.screens.LibraryScreen
 import com.example.ui.screens.LocalVideoPlayerScreen
 import com.example.ui.screens.LocalVideosScreen
 import com.example.ui.screens.SettingsScreen
@@ -174,17 +173,13 @@ class MainActivity : ComponentActivity() {
 
     private fun isOnExternalDisplay(): Boolean {
         val dm = getSystemService(DisplayManager::class.java)
-        val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            display
-        } else {
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay
-        }
-        if (activeDisplay != null && activeDisplay.displayId != Display.DEFAULT_DISPLAY) {
-            return true
-        }
-        return dm?.displays?.any { it.displayId != Display.DEFAULT_DISPLAY } == true &&
-            activeDisplay?.displayId != Display.DEFAULT_DISPLAY
+        val activeDisplay = window?.decorView?.display
+            ?: runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display
+                else @Suppress("DEPRECATION") windowManager.defaultDisplay
+            }.getOrNull()
+            ?: dm?.getDisplay(Display.DEFAULT_DISPLAY)
+        return activeDisplay != null && activeDisplay.displayId != Display.DEFAULT_DISPLAY
     }
 
     @SuppressLint("WakelockTimeout")
@@ -258,7 +253,6 @@ private fun ParkPlayRoot(
     val browserState by viewModel.browserState.collectAsStateWithLifecycle()
     val localMediaState by localMediaViewModel.uiState.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
-    val history by viewModel.history.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val showSafetyDialog by viewModel.showSafetyDialog.collectAsStateWithLifecycle()
     val isLandscapeLocked by viewModel.isLandscapeLocked.collectAsStateWithLifecycle()
@@ -325,10 +319,9 @@ private fun ParkPlayRoot(
         }
     }
 
-    // Back handler for secondary non-browser tabs to return to Cockpit Home
+    // Back handler for secondary non-browser tabs to return to Home
     BackHandler(
-        enabled = (currentDest == AppDestination.LIBRARY ||
-            currentDest == AppDestination.SETTINGS ||
+        enabled = (currentDest == AppDestination.SETTINGS ||
             (currentDest == AppDestination.VIDEOS && localMediaState.activeVideo == null))
     ) {
         viewModel.navigateTo(AppDestination.HOME)
@@ -441,31 +434,14 @@ private fun ParkPlayRoot(
                                 ) {
                                     HomeScreen(
                                         bookmarks = bookmarks,
-                                        history = history,
-                                        hasLastUrl = settings.lastUrl.isNotBlank(),
+                                        activeSessionTitle = browserState.pageTitle.takeIf {
+                                            browserState.hasStartedSession && browserState.currentUrl.isNotBlank()
+                                        },
+                                        activeSessionUrl = browserState.currentUrl.takeIf {
+                                            browserState.hasStartedSession && browserState.currentUrl.isNotBlank()
+                                        },
                                         onOpenUrl = { viewModel.openUrlInBrowser(it) },
-                                        onResumeLast = { viewModel.resumeLastOrLaunchYouTube() },
-                                        onOpenLibrary = { viewModel.navigateTo(AppDestination.LIBRARY) },
-                                        onAddBookmark = {
-                                            editingBookmark = null
-                                            showBookmarkDialog = true
-                                        }
-                                    )
-                                }
-                            }
-
-                            AppDestination.LIBRARY -> {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .zIndex(2f)
-                                        .background(ObsidianBase)
-                                ) {
-                                    LibraryScreen(
-                                        bookmarks = bookmarks,
-                                        history = history,
-                                        isWideLayout = useNavRail,
-                                        onOpenUrl = { viewModel.openUrlInBrowser(it) },
+                                        onResumeActive = { viewModel.resumeLastOrLaunchYouTube() },
                                         onAddBookmark = {
                                             editingBookmark = null
                                             showBookmarkDialog = true
@@ -473,10 +449,7 @@ private fun ParkPlayRoot(
                                         onEditBookmark = {
                                             editingBookmark = it
                                             showBookmarkDialog = true
-                                        },
-                                        onDeleteBookmark = { viewModel.deleteBookmark(it) },
-                                        onDeleteHistoryItem = { viewModel.deleteHistoryItem(it) },
-                                        onClearHistory = { viewModel.clearHistory(historyClearedMsg) }
+                                        }
                                     )
                                 }
                             }
@@ -581,6 +554,10 @@ private fun ParkPlayRoot(
             onDismiss = { showBookmarkDialog = false },
             onSave = { id, title, url, category ->
                 viewModel.saveBookmark(id, title, url, category)
+                showBookmarkDialog = false
+            },
+            onDelete = { id ->
+                viewModel.deleteBookmark(id)
                 showBookmarkDialog = false
             }
         )

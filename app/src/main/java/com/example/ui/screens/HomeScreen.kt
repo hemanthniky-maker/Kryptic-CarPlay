@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -11,16 +13,18 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,23 +33,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LiveTv
+import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SmartDisplay
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -59,21 +60,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.BookmarkCategory
 import com.example.data.BookmarkEntity
-import com.example.data.HistoryEntity
 import com.example.ui.components.KrypticBrandLockup
 import com.example.ui.components.ParkedBadgePill
 import com.example.ui.theme.AmberParked
@@ -90,16 +88,18 @@ import com.example.util.UrlUtils
 @Composable
 fun HomeScreen(
     bookmarks: List<BookmarkEntity>,
-    history: List<HistoryEntity>,
-    hasLastUrl: Boolean,
+    activeSessionTitle: String?,
+    activeSessionUrl: String?,
     onOpenUrl: (String) -> Unit,
-    onResumeLast: () -> Unit,
-    onOpenLibrary: () -> Unit,
+    onResumeActive: () -> Unit,
     onAddBookmark: () -> Unit,
+    onEditBookmark: (BookmarkEntity) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var searchText by remember { mutableStateOf("") }
     val keyboardController = LocalSoftwareKeyboardController.current
+
+    val hasActiveSession = !activeSessionUrl.isNullOrBlank()
 
     BoxWithConstraints(
         modifier = modifier
@@ -107,46 +107,60 @@ fun HomeScreen(
             .background(ObsidianBase)
     ) {
         val isWide = maxWidth >= 600.dp
-        val columns = if (isWide) 4 else 2
+        val columns = if (isWide) 3 else 2
 
         LazyColumn(
             contentPadding = PaddingValues(
                 start = if (isWide) 28.dp else 18.dp,
                 end = if (isWide) 28.dp else 18.dp,
                 top = 14.dp,
-                bottom = if (isWide) 28.dp else 104.dp
+                bottom = if (isWide) 28.dp else 112.dp
             ),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
+                .windowInsetsPadding(
+                    WindowInsets.statusBars.union(WindowInsets.displayCutout)
+                )
+                .then(
+                    if (isWide) Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                    else Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                )
         ) {
-            // Minimal Expressive Header with borderless krypticplay logo & Oxanium wordmark
+            // Minimal dark cinema header: brand + Parked badge + Add shortcut (+)
             item {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     KrypticBrandLockup(
-                        symbolSize = 36.dp,
+                        symbolSize = 34.dp,
                         modifier = Modifier.weight(1f)
                     )
                     ParkedBadgePill()
+                    Surface(
+                        color = ConsoleSurfaceHigh,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onAddBookmark)
+                            .testTag("home_add_bookmark_button")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = stringResource(R.string.add_bookmark),
+                                tint = TealPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
                 }
             }
 
-            // Expressive 32.dp Hero Surface
-            item {
-                MinimalHeroCard(
-                    isWide = isWide,
-                    hasLastUrl = hasLastUrl,
-                    onLaunchYouTube = { onOpenUrl(UrlUtils.YOUTUBE_MOBILE_URL) },
-                    onResumeLast = onResumeLast
-                )
-            }
-
-            // Borderless Full-Pill Search Bar
+            // Borderless Google search / direct URL bar
             item {
                 TextField(
                     value = searchText,
@@ -179,7 +193,7 @@ fun HomeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = stringResource(R.string.open_youtube),
+                                contentDescription = stringResource(R.string.search_placeholder),
                                 tint = if (searchText.isNotBlank()) TealPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -205,36 +219,46 @@ fun HomeScreen(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
+                        .height(54.dp)
                         .testTag("home_search_input")
                 )
             }
 
-            // Quick Launch Section
-            item {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = stringResource(R.string.quick_launch_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.weight(1f)
+            // Single contextual Resume card — visible ONLY when a session is active
+            if (hasActiveSession) {
+                item {
+                    ActiveSessionResumeCard(
+                        title = activeSessionTitle?.ifBlank { UrlUtils.extractHost(activeSessionUrl!!) }
+                            ?: UrlUtils.extractHost(activeSessionUrl!!),
+                        host = UrlUtils.extractHost(activeSessionUrl!!),
+                        onClick = onResumeActive
                     )
-                    IconButton(
-                        onClick = onAddBookmark,
-                        modifier = Modifier.testTag("home_add_bookmark_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = stringResource(R.string.add_bookmark),
-                            tint = TealPrimary
-                        )
-                    }
                 }
             }
 
+            // Equal streaming apps grid header
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.home_apps_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = stringResource(R.string.home_long_press_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Equal-sized streaming app tiles (no YouTube hero bias, long-press to edit/delete)
             val rows = bookmarks.chunked(columns)
             items(rows) { rowItems ->
                 Row(
@@ -242,9 +266,11 @@ fun HomeScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     rowItems.forEach { bookmark ->
-                        MinimalQuickTile(
+                        EqualAppTile(
                             bookmark = bookmark,
+                            isWide = isWide,
                             onClick = { onOpenUrl(bookmark.url) },
+                            onLongClick = { onEditBookmark(bookmark) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -253,328 +279,181 @@ fun HomeScreen(
                     }
                 }
             }
-
-            // Recent Section (compact, calm)
-            item {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp)
-                ) {
-                    Text(
-                        text = stringResource(R.string.recent_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (history.isNotEmpty()) {
-                        TextButton(
-                            onClick = onOpenLibrary,
-                            modifier = Modifier.testTag("home_view_all_history")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.view_all),
-                                color = TealPrimary
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (history.isEmpty()) {
-                item {
-                    MinimalEmptyRecent(onLaunchYouTube = { onOpenUrl(UrlUtils.YOUTUBE_MOBILE_URL) })
-                }
-            } else {
-                item {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(history.take(10), key = { it.id }) { item ->
-                            MinimalRecentPill(
-                                entry = item,
-                                onClick = { onOpenUrl(item.url) }
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }
 
 @Composable
-private fun MinimalHeroCard(
-    isWide: Boolean,
-    hasLastUrl: Boolean,
-    onLaunchYouTube: () -> Unit,
-    onResumeLast: () -> Unit
+private fun ActiveSessionResumeCard(
+    title: String,
+    host: String,
+    onClick: () -> Unit
 ) {
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_cockpit_hero_1798247674696)
-    } else {
-        null
-    }
-
-    Box(
+    Surface(
+        color = TealContainer,
+        shape = RoundedCornerShape(24.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (isWide) Modifier.height(196.dp) else Modifier.aspectRatio(16f / 9.2f)
-            )
-            .clip(RoundedCornerShape(32.dp))
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(onClick = onClick)
+            .testTag("hero_resume_last_button")
     ) {
-        AsyncImage(
-            model = R.drawable.img_cockpit_hero_1798247674696,
-            contentDescription = stringResource(R.string.hero_title),
-            placeholder = previewPainter,
-            error = previewPainter,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(
-                            ObsidianBase.copy(alpha = 0.90f),
-                            ObsidianBase.copy(alpha = 0.55f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-
-        Column(
-            verticalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)
         ) {
-            Column(modifier = Modifier.fillMaxWidth(if (isWide) 0.6f else 0.85f)) {
-                Text(
-                    text = stringResource(R.string.hero_title),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    maxLines = 2
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(TealPrimary)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = stringResource(R.string.resume_last),
+                    tint = ObsidianBase,
+                    modifier = Modifier.size(26.dp)
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = stringResource(R.string.hero_subtitle),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "${stringResource(R.string.resume_last)} · $title",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = host,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TealPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = onLaunchYouTube,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = TealPrimary,
-                        contentColor = ObsidianBase
-                    ),
-                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
-                    modifier = Modifier
-                        .height(50.dp)
-                        .testTag("hero_launch_youtube_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(R.string.open_youtube),
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                if (hasLastUrl) {
-                    FilledTonalButton(
-                        onClick = onResumeLast,
-                        shape = CircleShape,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = ConsoleSurfaceHigh.copy(alpha = 0.88f),
-                            contentColor = MaterialTheme.colorScheme.onBackground
-                        ),
-                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                        modifier = Modifier
-                            .height(50.dp)
-                            .testTag("hero_resume_last_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.History,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(R.string.resume_last),
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
-                }
-            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = TealPrimary
+            )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MinimalQuickTile(
+private fun EqualAppTile(
     bookmark: BookmarkEntity,
+    isWide: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val (accentColor, icon) = bookmarkVisuals(bookmark)
+    val (accentColor, icon, monogram) = streamingAppBrand(bookmark)
 
     Surface(
         color = ConsoleSurface,
         shape = RoundedCornerShape(24.dp),
         modifier = modifier
-            .height(74.dp)
+            .then(if (isWide) Modifier.height(126.dp) else Modifier.aspectRatio(1.22f))
             .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .testTag("quick_launch_${bookmark.id}")
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 14.dp)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(accentColor.copy(alpha = 0.14f))
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = bookmark.title,
-                    tint = accentColor,
-                    modifier = Modifier.size(22.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.22f),
+                            ConsoleSurface
+                        )
+                    )
                 )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Text(
-                text = bookmark.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun MinimalRecentPill(
-    entry: HistoryEntity,
-    onClick: () -> Unit
-) {
-    Surface(
-        color = ConsoleSurface,
-        shape = RoundedCornerShape(22.dp),
-        modifier = Modifier
-            .width(210.dp)
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(onClick = onClick)
-            .testTag("recent_history_${entry.id}")
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = entry.title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = UrlUtils.formatRelativeTime(entry.visitedAt),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun MinimalEmptyRecent(onLaunchYouTube: () -> Unit) {
-    Surface(
-        color = ConsoleSurface,
-        shape = RoundedCornerShape(24.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
-            .clickable(onClick = onLaunchYouTube)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(16.dp)
+                .padding(14.dp)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(TealContainer)
+            Column(
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxSize()
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = TealPrimary
-                )
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(accentColor.copy(alpha = 0.20f))
+                ) {
+                    if (monogram != null) {
+                        Text(
+                            text = monogram,
+                            color = accentColor,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = bookmark.title,
+                            tint = accentColor,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = stringResource(R.string.no_recent_title),
+                    text = bookmark.title,
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = stringResource(R.string.no_recent_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
     }
 }
 
-fun bookmarkVisuals(bookmark: BookmarkEntity): Pair<Color, ImageVector> {
+private data class AppBrandVisual(
+    val color: Color,
+    val icon: ImageVector,
+    val monogram: String? = null
+)
+
+private fun streamingAppBrand(bookmark: BookmarkEntity): AppBrandVisual {
     val lowerTitle = bookmark.title.lowercase()
     val lowerUrl = bookmark.url.lowercase()
     return when {
         lowerTitle.contains("youtube music") || lowerUrl.contains("music.youtube") ->
-            VioletMusic to Icons.Rounded.MusicNote
+            AppBrandVisual(Color(0xFFFF4D6D), Icons.Rounded.MusicNote)
         lowerTitle.contains("youtube") || lowerUrl.contains("youtube.com") ->
-            CrimsonVideo to Icons.Rounded.SmartDisplay
+            AppBrandVisual(CrimsonVideo, Icons.Rounded.SmartDisplay)
+        lowerTitle.contains("netflix") || lowerUrl.contains("netflix.com") ->
+            AppBrandVisual(Color(0xFFE50914), Icons.Rounded.Movie, "N")
+        lowerTitle.contains("hotstar") || lowerUrl.contains("hotstar.com") ->
+            AppBrandVisual(Color(0xFF38BDF8), Icons.Rounded.LiveTv, "JH")
+        lowerTitle.contains("apple tv") || lowerUrl.contains("tv.apple.com") ->
+            AppBrandVisual(Color(0xFFE5E7EB), Icons.Rounded.Tv, "tv+")
+        lowerTitle.contains("prime") || lowerUrl.contains("primevideo.com") ->
+            AppBrandVisual(Color(0xFF00A8E1), Icons.Rounded.PlayArrow, "P")
         bookmark.category == BookmarkCategory.MUSIC.name ->
-            VioletMusic to Icons.Rounded.MusicNote
+            AppBrandVisual(VioletMusic, Icons.Rounded.MusicNote)
         bookmark.category == BookmarkCategory.LIVE.name ->
-            AmberParked to Icons.Rounded.LiveTv
+            AppBrandVisual(AmberParked, Icons.Rounded.LiveTv)
         bookmark.category == BookmarkCategory.EDUCATION.name ->
-            SkyStream to Icons.Rounded.School
+            AppBrandVisual(SkyStream, Icons.Rounded.School)
         bookmark.category == BookmarkCategory.VIDEO.name ->
-            TealPrimary to Icons.Rounded.PlayArrow
+            AppBrandVisual(TealPrimary, Icons.Rounded.PlayArrow)
         else ->
-            SkyStream to Icons.Rounded.Public
+            AppBrandVisual(SkyStream, Icons.Rounded.Public)
     }
 }

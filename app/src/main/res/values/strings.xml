@@ -2,10 +2,8 @@
     <string name="app_name">krypticplay</string>
 
     <!-- Navigation -->
-    <string name="nav_home">Cockpit</string>
-    <string name="nav_browser">Player</string>
+    <string name="nav_home">Home</string>
     <string name="nav_videos">Videos</string>
-    <string name="nav_library">Library</string>
     <string name="nav_settings">Settings</string>
 
     <!-- Safety Gate -->
@@ -18,22 +16,21 @@
     <string name="hero_kicker">Media Browser</string>
     <string name="hero_title">Watch while parked</string>
     <string name="hero_subtitle">Full-screen YouTube &amp; web video.</string>
-    <string name="search_placeholder">Search or enter URL</string>
+    <string name="search_placeholder">Search Google or enter URL</string>
     <string name="resume_last">Resume</string>
-    <string name="open_youtube">YouTube</string>
-    <string name="quick_launch_title">Quick launch</string>
-    <string name="recent_title">Recent</string>
-    <string name="view_all">All</string>
-    <string name="no_recent_title">No recent videos</string>
-    <string name="no_recent_subtitle">Tap YouTube above to start watching.</string>
+    <string name="resume_subtitle">Return to active session</string>
+    <string name="home_apps_title">Streaming apps</string>
+    <string name="home_long_press_hint">Long-press any app to edit or remove</string>
 
     <!-- Browser -->
-    <string name="browser_url_hint">Search or type URL</string>
+    <string name="browser_url_hint">Search Google or enter URL</string>
     <string name="browser_back">Back</string>
     <string name="browser_forward">Forward</string>
     <string name="browser_reload">Reload</string>
     <string name="browser_stop">Stop</string>
-    <string name="browser_home">Cockpit Home</string>
+    <string name="browser_home">Home</string>
+    <string name="browser_drm_notice">If playback is blocked here, this site requires DRM not supported in WebView.</string>
+    <string name="browser_loading_page">Loading page…</string>
     <string name="browser_bookmark">Bookmark page</string>
     <string name="browser_bookmarked">Remove bookmark</string>
     <string name="browser_desktop_on">Desktop</string>
@@ -202,13 +199,9 @@
     <string name="player_audio_unsupported_banner">Audio codec not supported by this device</string>
     <string name="player_subtitle_loaded">Subtitle loaded</string>
     <string name="player_subtitle_error">Could not load subtitle file</string>
-    <string name="player_error_title">Playback error</string>
+    <string name="player_error_title">Cannot play this format</string>
     <string name="player_error_retry">Retry</string>
+    <string name="player_error_unsupported_body">Your phone\'s built-in decoder does not support this video or audio codec.</string>
     <string name="player_buffering">Loading video…</string>
-    <string name="player_decoder_hw">HW+</string>
-    <string name="player_decoder_sw">SW</string>
-    <string name="player_decoder_switched_sw">Switched to SW decoder</string>
-    <string name="player_decoder_switched_hw">Switched to HW+ decoder</string>
-    <string name="player_decoder_auto_4k_sw">4K video · using SW decoder</string>
-    <string name="player_heavy_4k_tip">4K 60fps or very high bitrate may drop frames in SW mode</string>
+    <string name="videos_browse_short">Browse</string>
 </resources>

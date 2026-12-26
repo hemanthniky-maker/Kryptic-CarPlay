@@ -37,26 +37,39 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -85,7 +98,6 @@ import com.example.data.BookmarkEntity
 import com.example.ui.components.BrowserFloatingMenuOverlay
 import com.example.ui.components.CarTouchKeyboard
 import com.example.ui.components.CarVideoPlayerHud
-import com.example.ui.components.FloatingMenuDot
 import com.example.ui.components.VideoAspectPickerMenu
 import com.example.ui.components.aspectModeLabelRes
 import com.example.ui.state.BrowserCommand
@@ -429,8 +441,13 @@ fun BrowserScreen(
             }
         }
 
-        // Load initial URL once
-        if (webView.url == null) {
+        // Apply smart per-site User-Agent BEFORE loading the initial target URL directly
+        webView.settings.userAgentString = if (state.isDesktopMode) {
+            UrlUtils.DESKTOP_USER_AGENT
+        } else {
+            UrlUtils.MOBILE_USER_AGENT
+        }
+        if (webView.url == null && state.currentUrl.isNotBlank()) {
             webView.loadUrl(state.currentUrl)
         }
 
@@ -449,7 +466,9 @@ fun BrowserScreen(
         commands.collect { command ->
             when (command) {
                 is BrowserCommand.LoadUrl -> {
-                    webView.loadUrl(command.url)
+                    if (command.url.isNotBlank() && webView.url != command.url) {
+                        webView.loadUrl(command.url)
+                    }
                 }
                 BrowserCommand.GoBack -> if (webView.canGoBack()) webView.goBack()
                 BrowserCommand.GoForward -> if (webView.canGoForward()) webView.goForward()
@@ -601,16 +620,134 @@ fun BrowserScreen(
         bookmarks.any { UrlUtils.normalizeForComparison(it.url) == norm }
     }
 
+    val showDrmBanner = remember(state.currentUrl) {
+        UrlUtils.isDrmStreamingSite(state.currentUrl)
+    }
+    var dismissedDrmForUrl by remember { mutableStateOf("") }
+    val showSlimBar = !state.isNativeFullscreen && !state.isCinemaExpanded
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianBase)
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Thin accent progress indicator during page loads (no bulky top bar or chip row)
-            if (state.isLoading && !state.isNativeFullscreen && !state.isCinemaExpanded) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (showSlimBar) {
+                        Modifier.windowInsetsPadding(
+                            WindowInsets.statusBars
+                                .union(WindowInsets.navigationBars)
+                                .union(WindowInsets.displayCutout)
+                        )
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            // Always-visible slim browser top bar while browsing (never overlaps YouTube logo/menu!)
+            if (showSlimBar) {
+                Surface(
+                    color = ConsoleSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("browser_slim_top_bar")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 4.dp)
+                    ) {
+                        IconButton(
+                            onClick = onNavigateHome,
+                            modifier = Modifier.testTag("browser_bar_home_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Home,
+                                contentDescription = stringResource(R.string.browser_home),
+                                tint = TealPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (webView.canGoBack()) webView.goBack() else onNavigateHome()
+                            },
+                            modifier = Modifier.testTag("browser_bar_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = stringResource(R.string.browser_back),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Surface(
+                            color = ConsoleSurfaceHigh,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    isEditingUrl = true
+                                    showFloatingMenu = true
+                                }
+                                .testTag("browser_bar_url_pill")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (settings.adBlockerEnabled) Icons.Rounded.Shield else Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = if (settings.adBlockerEnabled) TealPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = state.currentUrl.takeIf { it.isNotBlank() }
+                                        ?.let { UrlUtils.extractHost(it) }
+                                        ?: stringResource(R.string.browser_url_hint),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onToggleExpandVideo,
+                            modifier = Modifier.testTag("browser_bar_fullscreen_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fullscreen,
+                                contentDescription = stringResource(R.string.browser_fullscreen_video),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        IconButton(
+                            onClick = { showFloatingMenu = true },
+                            modifier = Modifier.testTag("browser_floating_menu_dot")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = stringResource(R.string.browser_menu),
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Thin accent progress indicator during page loads
+            if (state.isLoading && showSlimBar) {
                 LinearProgressIndicator(
-                    progress = { (state.progress / 100f).coerceIn(0f, 1f) },
+                    progress = { (state.progress / 100f).coerceIn(0.05f, 1f) },
                     color = TealPrimary,
                     trackColor = ConsoleSurface,
                     modifier = Modifier
@@ -619,7 +756,37 @@ fun BrowserScreen(
                 )
             }
 
-            // Full-bleed WebView viewport
+            // Short dismissible DRM notice for Netflix / JioHotstar / Apple TV+ / Prime Video
+            if (showDrmBanner && showSlimBar && dismissedDrmForUrl != state.currentUrl) {
+                Surface(
+                    color = ConsoleSurfaceHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("browser_drm_notice")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 4.dp, bottom = 4.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.browser_drm_notice),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AmberParked,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { dismissedDrmForUrl = state.currentUrl }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = stringResource(R.string.cancel),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // WebView viewport safely padded inside system bars
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -632,6 +799,34 @@ fun BrowserScreen(
                     },
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Subtle loading badge so pages never look stuck on a blank black screen
+                if (state.isLoading && state.progress < 35 && state.errorMessage == null) {
+                    Surface(
+                        color = ObsidianBase.copy(alpha = 0.85f),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .testTag("browser_loading_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = TealPrimary,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.browser_loading_page),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
 
                 // Error overlay when offline or host unreachable
                 if (state.errorMessage != null) {
@@ -666,23 +861,7 @@ fun BrowserScreen(
             )
         }
 
-        // Compact floating menu dot (top-left — clear of YouTube's top-right Settings gear)
-        AnimatedVisibility(
-            visible = !state.isNativeFullscreen && !state.isCinemaExpanded && !showFloatingMenu && !carKeyboardState.isVisible,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .padding(10.dp)
-        ) {
-            FloatingMenuDot(
-                blockedAdsCount = state.blockedAdsCount,
-                onClick = { showFloatingMenu = true }
-            )
-        }
-
-        // Expandable single-row address bar & tools popover (replaces permanent horizontal chip row)
+        // Expandable single-row address bar & tools popover (opened from slim bar URL pill or Menu icon)
         BrowserFloatingMenuOverlay(
             visible = showFloatingMenu && !state.isNativeFullscreen && !state.isCinemaExpanded,
             urlText = urlBarText,
@@ -720,16 +899,27 @@ fun BrowserScreen(
                         target = CarKeyboardTarget.URL_BAR
                     )
                 } else {
+                    keyboardController?.hide()
+                    carKeyboardState = CarKeyboardState(
+                        isVisible = true,
+                        fieldKind = CarKeyboardFieldKind.TEXT,
+                        isFieldAttached = false,
+                        currentText = "",
+                        isPasswordVisible = false,
+                        target = CarKeyboardTarget.WEB_INPUT
+                    )
                     webView.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
                     inspectAndBindWebInput(webView) { attached, kind, value ->
-                        carKeyboardState = CarKeyboardState(
-                            isVisible = true,
-                            fieldKind = kind,
-                            isFieldAttached = attached,
-                            currentText = value,
-                            isPasswordVisible = false,
-                            target = CarKeyboardTarget.WEB_INPUT
-                        )
+                        if (carKeyboardState.isVisible && carKeyboardState.target == CarKeyboardTarget.WEB_INPUT) {
+                            carKeyboardState = CarKeyboardState(
+                                isVisible = true,
+                                fieldKind = kind,
+                                isFieldAttached = attached,
+                                currentText = value,
+                                isPasswordVisible = false,
+                                target = CarKeyboardTarget.WEB_INPUT
+                            )
+                        }
                     }
                 }
             },

@@ -55,8 +55,8 @@ data class VideoPlayerState(
 )
 
 data class BrowserUiState(
-    val currentUrl: String = UrlUtils.YOUTUBE_MOBILE_URL,
-    val pageTitle: String = "YouTube",
+    val currentUrl: String = "",
+    val pageTitle: String = "",
     val progress: Int = 0,
     val isLoading: Boolean = false,
     val canGoBack: Boolean = false,
@@ -66,7 +66,7 @@ data class BrowserUiState(
     val isCinemaExpanded: Boolean = false,
     val videoAspectMode: VideoAspectMode = VideoAspectMode.FILL,
     val videoPlayerState: VideoPlayerState = VideoPlayerState(),
-    val isToolbarCollapsed: Boolean = true,
+    val isToolbarCollapsed: Boolean = false,
     val blockedAdsCount: Int = 0,
     val errorMessage: String? = null,
     val hasStartedSession: Boolean = false
@@ -76,7 +76,6 @@ enum class AppDestination(val route: String) {
     HOME("home"),
     BROWSER("browser"),
     VIDEOS("videos"),
-    LIBRARY("library"),
     SETTINGS("settings")
 }
 
@@ -117,13 +116,7 @@ class ParkPlayViewModel(
             repository.seedDefaultsIfEmpty()
             val currentSettings = settingsRepository.settings.first()
             _browserState.update { state ->
-                val defaultUrl = if (currentSettings.desktopModeDefault) {
-                    UrlUtils.YOUTUBE_DESKTOP_URL
-                } else {
-                    UrlUtils.YOUTUBE_MOBILE_URL
-                }
                 state.copy(
-                    currentUrl = defaultUrl,
                     isDesktopMode = currentSettings.desktopModeDefault
                 )
             }
@@ -140,24 +133,37 @@ class ParkPlayViewModel(
     fun openUrlInBrowser(rawInput: String) {
         val currentSettings = settings.value
         val resolved = UrlUtils.resolveInput(rawInput, currentSettings.searchEngine)
-        val adapted = UrlUtils.adaptUrlForDesktopMode(resolved, _browserState.value.isDesktopMode)
+        if (resolved.isBlank()) return
+        val smartDesktop = UrlUtils.smartDesktopModeForUrl(resolved, currentSettings.desktopModeDefault)
+        val adapted = UrlUtils.adaptUrlForDesktopMode(resolved, smartDesktop)
         _browserState.update {
             it.copy(
                 currentUrl = adapted,
+                pageTitle = UrlUtils.extractHost(adapted),
+                isDesktopMode = smartDesktop,
                 errorMessage = null,
-                isToolbarCollapsed = true,
+                isLoading = true,
+                progress = 10,
+                isToolbarCollapsed = false,
                 isCinemaExpanded = false,
                 hasStartedSession = true
             )
         }
-        _currentDestination.value = AppDestination.BROWSER
+        _browserCommands.tryEmit(BrowserCommand.SetDesktopMode(smartDesktop))
         _browserCommands.tryEmit(BrowserCommand.LoadUrl(adapted))
+        _currentDestination.value = AppDestination.BROWSER
     }
 
     fun resumeLastOrLaunchYouTube() {
+        if (_browserState.value.hasStartedSession && _browserState.value.currentUrl.isNotBlank()) {
+            _browserState.update { it.copy(isToolbarCollapsed = false) }
+            _currentDestination.value = AppDestination.BROWSER
+            return
+        }
         val last = settings.value.lastUrl
-        val target = if (last.isNotBlank()) last else UrlUtils.YOUTUBE_MOBILE_URL
-        openUrlInBrowser(target)
+        if (last.isNotBlank()) {
+            openUrlInBrowser(last)
+        }
     }
 
     fun sendBrowserCommand(command: BrowserCommand) {

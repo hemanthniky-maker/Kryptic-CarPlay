@@ -106,7 +106,6 @@ dependencies {
   implementation(libs.androidx.media3.common)
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.ui)
-  implementation(libs.nextlib.media3ext)
   implementation(libs.androidx.webkit)
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)

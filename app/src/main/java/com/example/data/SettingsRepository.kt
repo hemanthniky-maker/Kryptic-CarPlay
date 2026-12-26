@@ -38,8 +38,8 @@ class SettingsRepository(private val context: Context) {
             }
         }
         .map { prefs ->
-            val engineName = prefs[Keys.SEARCH_ENGINE] ?: SearchEngine.YOUTUBE.name
-            val engine = SearchEngine.entries.firstOrNull { it.name == engineName } ?: SearchEngine.YOUTUBE
+            val engineName = prefs[Keys.SEARCH_ENGINE] ?: SearchEngine.GOOGLE.name
+            val engine = SearchEngine.entries.firstOrNull { it.name == engineName } ?: SearchEngine.GOOGLE
             AppSettings(
                 keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
                 autoLandscapeFullscreen = prefs[Keys.AUTO_LANDSCAPE_FULLSCREEN] ?: true,

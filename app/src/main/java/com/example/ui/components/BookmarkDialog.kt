@@ -45,7 +45,8 @@ import com.example.ui.theme.TealPrimary
 fun BookmarkEditorDialog(
     existing: BookmarkEntity?,
     onDismiss: () -> Unit,
-    onSave: (id: Int, title: String, url: String, category: BookmarkCategory) -> Unit
+    onSave: (id: Int, title: String, url: String, category: BookmarkCategory) -> Unit,
+    onDelete: ((id: Int) -> Unit)? = null
 ) {
     var title by remember(existing) { mutableStateOf(existing?.title ?: "") }
     var url by remember(existing) { mutableStateOf(existing?.url ?: "https://") }
@@ -138,36 +139,50 @@ fun BookmarkEditorDialog(
                 Spacer(modifier = Modifier.height(22.dp))
 
                 Row(
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("bookmark_cancel_button")
-                    ) {
-                        Text(
-                            text = stringResource(R.string.cancel),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    if (existing != null && onDelete != null) {
+                        TextButton(
+                            onClick = { onDelete(existing.id) },
+                            modifier = Modifier.testTag("bookmark_delete_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.delete),
+                                color = com.example.ui.theme.CrimsonVideo
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(1.dp))
                     }
-                    Spacer(modifier = Modifier.padding(horizontal = 4.dp))
-                    Button(
-                        onClick = {
-                            if (url.isNotBlank() && url.trim() != "https://") {
-                                onSave(existing?.id ?: 0, title, url, selectedCategory)
-                            }
-                        },
-                        enabled = url.isNotBlank() && url.trim() != "https://",
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = TealPrimary,
-                            contentColor = ObsidianBase
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("bookmark_save_button")
-                    ) {
-                        Text(stringResource(R.string.save))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("bookmark_cancel_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.cancel),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                if (url.isNotBlank() && url.trim() != "https://") {
+                                    onSave(existing?.id ?: 0, title, url, selectedCategory)
+                                }
+                            },
+                            enabled = url.isNotBlank() && url.trim() != "https://",
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = TealPrimary,
+                                contentColor = ObsidianBase
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("bookmark_save_button")
+                        ) {
+                            Text(stringResource(R.string.save))
+                        }
                     }
                 }
             }
