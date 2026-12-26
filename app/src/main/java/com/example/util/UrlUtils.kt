@@ -100,6 +100,11 @@ object UrlUtils {
      */
     fun buildApplyAspectScript(mode: VideoAspectMode): String {
         val videoRule = aspectCssRule(mode)
+        val fitCinemaRule = if (mode == VideoAspectMode.FIT) {
+            "width: 100vw !important; height: 100vh !important; top: 0 !important; left: 0 !important; max-width: none !important; max-height: none !important;"
+        } else {
+            ""
+        }
         return """
             (function() {
                 var styleId = 'kryptic-aspect-style';
@@ -111,15 +116,17 @@ object UrlUtils {
                 }
                 existing.innerHTML =
                     'video.kryptic-fs-video, .html5-video-player.ytp-fullscreen video, .html5-main-video { $videoRule } ' +
+                    'video.parkplay-cinema-video { position: fixed !important; inset: 0 !important; z-index: 2147483647 !important; background: #000 !important; $videoRule $fitCinemaRule } ' +
                     '.html5-video-player.ytp-fullscreen .html5-video-container { width: 100vw !important; height: 100vh !important; top: 0 !important; left: 0 !important; overflow: hidden !important; } ' +
                     'video:fullscreen, video:-webkit-full-screen { $videoRule }';
                 var videos = document.querySelectorAll('video');
                 videos.forEach(function(v) {
+                    var isCinema = v.classList.contains('parkplay-cinema-video');
                     v.classList.add('kryptic-fs-video');
                     v.style.setProperty('object-fit', '${if (mode == VideoAspectMode.FIT) "contain" else "cover"}', 'important');
                     v.style.setProperty('transform', '${if (mode == VideoAspectMode.ZOOM) "scale(1.34)" else "none"}', 'important');
                     v.style.setProperty('transform-origin', 'center center', 'important');
-                    if ('${mode.name}' !== 'FIT') {
+                    if ('${mode.name}' !== 'FIT' || isCinema) {
                         v.style.setProperty('width', '100vw', 'important');
                         v.style.setProperty('height', '100vh', 'important');
                         v.style.setProperty('top', '0', 'important');
@@ -161,15 +168,23 @@ object UrlUtils {
      */
     fun buildExpandVideoScript(mode: VideoAspectMode): String {
         val videoRule = aspectCssRule(mode)
+        val fitCinemaRule = if (mode == VideoAspectMode.FIT) {
+            "width: 100vw !important; height: 100vh !important; top: 0 !important; left: 0 !important; max-width: none !important; max-height: none !important;"
+        } else {
+            ""
+        }
         return """
             (function() {
                 var styleId = 'parkplay-cinema-style';
                 var existing = document.getElementById(styleId);
                 if (existing) {
                     existing.remove();
+                    var aspectStyle = document.getElementById('kryptic-aspect-style');
+                    if (aspectStyle) aspectStyle.remove();
                     var vids = document.querySelectorAll('video');
                     vids.forEach(function(v) {
                         v.classList.remove('parkplay-cinema-video');
+                        v.classList.remove('kryptic-fs-video');
                         ['object-fit','transform','transform-origin','width','height','top','left','max-width','max-height'].forEach(function(prop) {
                             v.style.removeProperty(prop);
                         });
@@ -179,7 +194,7 @@ object UrlUtils {
                 var style = document.createElement('style');
                 style.id = styleId;
                 style.innerHTML =
-                    'video.parkplay-cinema-video { position: fixed !important; inset: 0 !important; z-index: 2147483647 !important; background: #000 !important; $videoRule } ' +
+                    'video.parkplay-cinema-video { position: fixed !important; inset: 0 !important; z-index: 2147483647 !important; background: #000 !important; $videoRule $fitCinemaRule } ' +
                     'body { overflow: hidden !important; background: #000 !important; } ' +
                     '.ytp-ce-element, .fullscreen-recommendations-container, .ytm-fullscreen-recommendations-wrapper { display: none !important; }';
                 document.head.appendChild(style);
@@ -199,6 +214,97 @@ object UrlUtils {
                     return 'CLICKED_FS';
                 }
                 return 'NO_VIDEO';
+            })();
+        """.trimIndent()
+    }
+
+    private const val ACTIVE_VIDEO_JS = """
+        (function() {
+            var v = document.querySelector('video.parkplay-cinema-video') || document.querySelector('video.kryptic-fs-video');
+            if (v) return v;
+            var all = document.querySelectorAll('video');
+            if (!all.length) return null;
+            var best = all[0];
+            all.forEach(function(cand) {
+                if (!cand.paused || cand.currentTime > best.currentTime) best = cand;
+            });
+            return best;
+        })()
+    """
+
+    fun buildMediaStatePollScript(): String = """
+        (function() {
+            var v = $ACTIVE_VIDEO_JS;
+            var titleEl = document.querySelector('.slim-video-information-title, .ytm-slim-video-information-title, h1.ytd-watch-metadata, h1.title');
+            var rawTitle = (titleEl && titleEl.textContent) ? titleEl.textContent.trim() : (document.title || '');
+            rawTitle = rawTitle.replace(/\s*-\s*YouTube\s*$/i, '').trim();
+            if (!v) {
+                return JSON.stringify({ hasVideo: false, playing: false, currentTime: 0, duration: 0, muted: false, rate: 1, title: rawTitle });
+            }
+            var dur = (typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
+            var cur = (typeof v.currentTime === 'number' && isFinite(v.currentTime) && v.currentTime >= 0) ? v.currentTime : 0;
+            return JSON.stringify({
+                hasVideo: true,
+                playing: !v.paused && !v.ended,
+                currentTime: cur,
+                duration: dur,
+                muted: !!v.muted,
+                rate: (typeof v.playbackRate === 'number' && isFinite(v.playbackRate)) ? v.playbackRate : 1,
+                title: rawTitle
+            });
+        })();
+    """.trimIndent()
+
+    fun buildPlayPauseScript(): String = """
+        (function() {
+            var v = $ACTIVE_VIDEO_JS;
+            if (!v) return 'NO_VIDEO';
+            if (v.paused || v.ended) {
+                v.play().catch(function(){});
+                return 'PLAYING';
+            } else {
+                v.pause();
+                return 'PAUSED';
+            }
+        })();
+    """.trimIndent()
+
+    fun buildSeekToScript(seconds: Double): String {
+        val safeSec = seconds.coerceAtLeast(0.0)
+        return """
+            (function() {
+                var v = $ACTIVE_VIDEO_JS;
+                if (!v) return;
+                var dur = (typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0) ? v.duration : $safeSec;
+                v.currentTime = Math.max(0, Math.min(dur, $safeSec));
+            })();
+        """.trimIndent()
+    }
+
+    fun buildSkipByScript(deltaSec: Double): String = """
+        (function() {
+            var v = $ACTIVE_VIDEO_JS;
+            if (!v) return;
+            var dur = (typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0) ? v.duration : Number.MAX_SAFE_INTEGER;
+            v.currentTime = Math.max(0, Math.min(dur, (v.currentTime || 0) + ($deltaSec)));
+        })();
+    """.trimIndent()
+
+    fun buildToggleMuteScript(): String = """
+        (function() {
+            var v = $ACTIVE_VIDEO_JS;
+            if (!v) return;
+            v.muted = !v.muted;
+        })();
+    """.trimIndent()
+
+    fun buildSetPlaybackRateScript(rate: Float): String {
+        val safeRate = rate.coerceIn(0.5f, 2.5f)
+        return """
+            (function() {
+                var v = $ACTIVE_VIDEO_JS;
+                if (!v) return;
+                v.playbackRate = $safeRate;
             })();
         """.trimIndent()
     }

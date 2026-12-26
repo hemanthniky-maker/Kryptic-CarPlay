@@ -67,7 +67,7 @@ import com.example.ui.theme.AmberParked
 import com.example.ui.theme.ConsoleSurface
 import com.example.ui.theme.ConsoleSurfaceHigh
 import com.example.ui.theme.ObsidianBase
-import com.example.ui.theme.OxaniumFontFamily
+import com.example.ui.theme.NunitoSansFontFamily
 import com.example.ui.theme.TealContainer
 import com.example.ui.theme.TealPrimary
 import com.example.ui.theme.expressiveSpring
@@ -260,19 +260,19 @@ fun KrypticBrandLockup(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "kryptic",
-                fontFamily = OxaniumFontFamily,
-                fontWeight = FontWeight.Bold,
+                fontFamily = NunitoSansFontFamily,
+                fontWeight = FontWeight.ExtraBold,
                 fontSize = fontSize,
-                letterSpacing = 0.6.sp,
+                letterSpacing = (-0.3).sp,
                 color = MaterialTheme.colorScheme.onBackground,
                 maxLines = 1
             )
             Text(
                 text = "play",
-                fontFamily = OxaniumFontFamily,
+                fontFamily = NunitoSansFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = fontSize,
-                letterSpacing = 0.6.sp,
+                letterSpacing = (-0.2).sp,
                 color = TealPrimary,
                 maxLines = 1
             )

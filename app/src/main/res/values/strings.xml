@@ -37,11 +37,18 @@
     <string name="browser_bookmarked">Remove bookmark</string>
     <string name="browser_desktop_on">Desktop</string>
     <string name="browser_mobile_on">Mobile</string>
-    <string name="browser_fullscreen_video">Expand video</string>
-    <string name="browser_exit_fullscreen">Exit fullscreen</string>
+    <string name="browser_fullscreen_video">Car Player</string>
+    <string name="browser_exit_fullscreen">Exit</string>
     <string name="browser_aspect_fit">Fit</string>
     <string name="browser_aspect_fill">Fill</string>
     <string name="browser_aspect_zoom">Zoom</string>
+    <string name="player_play">Play</string>
+    <string name="player_pause">Pause</string>
+    <string name="player_rewind_10">Back 10 seconds</string>
+    <string name="player_forward_10">Forward 10 seconds</string>
+    <string name="player_mute">Mute</string>
+    <string name="player_unmute">Unmute</string>
+    <string name="player_speed">Playback speed</string>
     <string name="browser_hide_controls">Hide bar</string>
     <string name="browser_show_controls">Controls</string>
     <string name="browser_blocked_redirect">Blocked external app redirect to keep playback here</string>
@@ -129,8 +136,8 @@
     <string name="guide_step_1_body">Open Android Auto settings, tap Version 10 times to unlock Developer settings, then check Unknown sources.</string>
     <string name="guide_step_2_title">2. Refresh Android Auto launcher cache</string>
     <string name="guide_step_2_body">Tap App info above → Force stop → Storage → Clear cache, then open krypticplay once and check Customize launcher (and Hidden Apps).</string>
-    <string name="guide_step_3_title">3. Touchscreen head unit required</string>
-    <string name="guide_step_3_body">Native parked apps run full screen directly on touch-enabled displays like the Tata Altroz Creative AMT, and auto-exit while driving.</string>
+    <string name="guide_step_3_title">3. Altroz 10.25\" left sidebar note</string>
+    <string name="guide_step_3_body">The Home / Volume / Back sidebar on the left edge is drawn by Tata\'s Harman infotainment firmware, so no app can hide it directly. krypticplay hides all app rails and fills 100% of the Android Auto area; newer Tata firmware updates widen this area further.</string>
     <string name="guide_step_4_title">4. Optional fallback (AI Box)</string>
     <string name="guide_step_4_body">If an Android Auto update filters sideloaded parked apps, a wireless Android AI Box (e.g., Carlinkit / Ottocast) runs krypticplay directly on the Altroz USB port.</string>
 </resources>

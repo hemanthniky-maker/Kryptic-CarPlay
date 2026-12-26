@@ -257,6 +257,12 @@ private fun ParkPlayRoot(
                                 onToggleAdShield = {
                                     viewModel.toggleAdBlocker(shieldEnabledMsg, shieldDisabledMsg)
                                 },
+                                onVideoPlayerStateUpdated = { viewModel.onVideoPlayerStateUpdated(it) },
+                                onPlayPauseVideo = { viewModel.playPauseVideo() },
+                                onSeekVideoTo = { viewModel.seekVideoTo(it) },
+                                onSkipVideoBy = { viewModel.skipVideoBy(it) },
+                                onToggleVideoMute = { viewModel.toggleVideoMute() },
+                                onCycleVideoPlaybackRate = { viewModel.cycleVideoPlaybackRate() },
                                 onToastMessage = { viewModel.showToastMessage(it) },
                                 modifier = Modifier
                                     .fillMaxSize()

@@ -95,8 +95,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
 import com.example.data.AppSettings
 import com.example.data.BookmarkEntity
+import com.example.ui.components.CarVideoPlayerHud
 import com.example.ui.state.BrowserCommand
 import com.example.ui.state.BrowserUiState
+import com.example.ui.state.VideoPlayerState
 import com.example.ui.theme.AmberParked
 import com.example.ui.theme.ConsoleBorder
 import com.example.ui.theme.ConsoleSurface
@@ -109,6 +111,8 @@ import com.example.util.UrlUtils
 import com.example.util.VideoAspectMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
+import org.json.JSONObject
+import org.json.JSONTokener
 import java.util.concurrent.atomic.AtomicBoolean
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -139,6 +143,12 @@ fun BrowserScreen(
     onRedirectBlocked: (String) -> Unit,
     onAdBlocked: () -> Unit,
     onToggleAdShield: () -> Unit,
+    onVideoPlayerStateUpdated: (VideoPlayerState) -> Unit,
+    onPlayPauseVideo: () -> Unit,
+    onSeekVideoTo: (Double) -> Unit,
+    onSkipVideoBy: (Double) -> Unit,
+    onToggleVideoMute: () -> Unit,
+    onCycleVideoPlaybackRate: () -> Unit,
     onToastMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -375,7 +385,10 @@ fun BrowserScreen(
                     val script = UrlUtils.buildExpandVideoScript(command.aspectMode)
                     webView.evaluateJavascript(script) { result ->
                         when {
-                            result?.contains("EXPANDED") == true -> onCinemaModeResult(true)
+                            result?.contains("EXPANDED") == true -> {
+                                onCinemaModeResult(true)
+                                pollMediaState(webView, onVideoPlayerStateUpdated)
+                            }
                             result?.contains("EXITED") == true -> onCinemaModeResult(false)
                             result?.contains("CLICKED_FS") == true -> onCinemaModeResult(false)
                             result?.contains("NO_VIDEO") == true -> {
@@ -387,6 +400,31 @@ fun BrowserScreen(
                 is BrowserCommand.SetVideoAspectMode -> {
                     webView.evaluateJavascript(UrlUtils.buildApplyAspectScript(command.aspectMode), null)
                 }
+                BrowserCommand.PlayPauseVideo -> {
+                    webView.evaluateJavascript(UrlUtils.buildPlayPauseScript()) {
+                        pollMediaState(webView, onVideoPlayerStateUpdated)
+                    }
+                }
+                is BrowserCommand.SeekTo -> {
+                    webView.evaluateJavascript(UrlUtils.buildSeekToScript(command.seconds)) {
+                        pollMediaState(webView, onVideoPlayerStateUpdated)
+                    }
+                }
+                is BrowserCommand.SkipBy -> {
+                    webView.evaluateJavascript(UrlUtils.buildSkipByScript(command.deltaSec)) {
+                        pollMediaState(webView, onVideoPlayerStateUpdated)
+                    }
+                }
+                BrowserCommand.ToggleMute -> {
+                    webView.evaluateJavascript(UrlUtils.buildToggleMuteScript()) {
+                        pollMediaState(webView, onVideoPlayerStateUpdated)
+                    }
+                }
+                is BrowserCommand.SetPlaybackRate -> {
+                    webView.evaluateJavascript(UrlUtils.buildSetPlaybackRateScript(command.rate)) {
+                        pollMediaState(webView, onVideoPlayerStateUpdated)
+                    }
+                }
                 BrowserCommand.ClearCache -> {
                     webView.clearCache(true)
                     onToastMessage(cacheClearedMsg)
@@ -397,6 +435,16 @@ fun BrowserScreen(
                     webView.clearCache(true)
                     onToastMessage(cookiesClearedMsg)
                 }
+            }
+        }
+    }
+
+    // Poll HTML5 <video> state while dedicated Car Player is active
+    LaunchedEffect(webView, isVisible, state.isCinemaExpanded) {
+        if (isVisible && state.isCinemaExpanded) {
+            while (true) {
+                pollMediaState(webView, onVideoPlayerStateUpdated)
+                delay(450L)
             }
         }
     }
@@ -453,7 +501,7 @@ fun BrowserScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             // Auto-collapsible Automotive Browser Control Bar
             AnimatedVisibility(
-                visible = !state.isNativeFullscreen && !state.isToolbarCollapsed,
+                visible = !state.isNativeFullscreen && !state.isToolbarCollapsed && !state.isCinemaExpanded,
                 enter = slideInVertically { -it } + fadeIn(),
                 exit = slideOutVertically { -it } + fadeOut()
             ) {
@@ -534,9 +582,28 @@ fun BrowserScreen(
             }
         }
 
+        // Dedicated Car YouTube Theatre Player HUD overlay when cinema mode is expanded
+        if (state.isCinemaExpanded && !state.isNativeFullscreen && customVideoView == null) {
+            CarVideoPlayerHud(
+                playerState = state.videoPlayerState,
+                fallbackTitle = state.pageTitle,
+                aspectMode = state.videoAspectMode,
+                isAdShieldEnabled = settings.adBlockerEnabled,
+                blockedAdsCount = state.blockedAdsCount,
+                onPlayPause = onPlayPauseVideo,
+                onSeekTo = onSeekVideoTo,
+                onSkipBy = onSkipVideoBy,
+                onToggleMute = onToggleVideoMute,
+                onCycleSpeed = onCycleVideoPlaybackRate,
+                onCycleAspect = onToggleVideoFillMode,
+                onToggleAdShield = onToggleAdShield,
+                onExit = onToggleExpandVideo
+            )
+        }
+
         // Minimal floating restore pill when toolbar is collapsed (maximizes car display area!)
         AnimatedVisibility(
-            visible = !state.isNativeFullscreen && state.isToolbarCollapsed,
+            visible = !state.isNativeFullscreen && state.isToolbarCollapsed && !state.isCinemaExpanded,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
@@ -544,34 +611,13 @@ fun BrowserScreen(
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .padding(12.dp)
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (state.isCinemaExpanded) {
-                    FloatingControlPill(
-                        label = stringResource(aspectLabelRes(state.videoAspectMode)),
-                        icon = Icons.Rounded.AspectRatio,
-                        accent = TealPrimary,
-                        onClick = onToggleVideoFillMode,
-                        testTag = "floating_aspect_button"
-                    )
-                    FloatingControlPill(
-                        label = stringResource(R.string.browser_exit_fullscreen),
-                        icon = Icons.Rounded.FullscreenExit,
-                        accent = AmberParked,
-                        onClick = onToggleExpandVideo,
-                        testTag = "floating_exit_cinema_button"
-                    )
-                }
-                FloatingControlPill(
-                    label = stringResource(R.string.browser_show_controls),
-                    icon = Icons.Rounded.ExpandMore,
-                    accent = TealPrimary,
-                    onClick = { onSetToolbarCollapsed(false) },
-                    testTag = "floating_expand_controls_button"
-                )
-            }
+            FloatingControlPill(
+                label = stringResource(R.string.browser_show_controls),
+                icon = Icons.Rounded.ExpandMore,
+                accent = TealPrimary,
+                onClick = { onSetToolbarCollapsed(false) },
+                testTag = "floating_expand_controls_button"
+            )
         }
 
         // Native HTML5 Fullscreen Video Overlay (used by YouTube fullscreen button)
@@ -664,6 +710,33 @@ fun BrowserScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+private fun pollMediaState(
+    webView: WebView,
+    onUpdate: (VideoPlayerState) -> Unit
+) {
+    webView.evaluateJavascript(UrlUtils.buildMediaStatePollScript()) { raw ->
+        if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
+        runCatching {
+            val unwrapped = when (val parsed = JSONTokener(raw).nextValue()) {
+                is String -> JSONObject(parsed)
+                is JSONObject -> parsed
+                else -> return@runCatching
+            }
+            onUpdate(
+                VideoPlayerState(
+                    hasActiveVideo = unwrapped.optBoolean("hasVideo", false),
+                    isPlaying = unwrapped.optBoolean("playing", false),
+                    currentTimeSec = unwrapped.optDouble("currentTime", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    durationSec = unwrapped.optDouble("duration", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                    isMuted = unwrapped.optBoolean("muted", false),
+                    playbackRate = unwrapped.optDouble("rate", 1.0).toFloat().takeIf { it.isFinite() } ?: 1.0f,
+                    videoTitle = unwrapped.optString("title", "")
+                )
+            )
         }
     }
 }

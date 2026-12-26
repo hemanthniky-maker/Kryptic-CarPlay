@@ -33,9 +33,24 @@ sealed interface BrowserCommand {
     data class SetDesktopMode(val enabled: Boolean) : BrowserCommand
     data class ToggleExpandVideo(val aspectMode: VideoAspectMode) : BrowserCommand
     data class SetVideoAspectMode(val aspectMode: VideoAspectMode) : BrowserCommand
+    data object PlayPauseVideo : BrowserCommand
+    data class SeekTo(val seconds: Double) : BrowserCommand
+    data class SkipBy(val deltaSec: Double) : BrowserCommand
+    data object ToggleMute : BrowserCommand
+    data class SetPlaybackRate(val rate: Float) : BrowserCommand
     data object ClearCache : BrowserCommand
     data object ClearCookies : BrowserCommand
 }
+
+data class VideoPlayerState(
+    val isPlaying: Boolean = false,
+    val currentTimeSec: Double = 0.0,
+    val durationSec: Double = 0.0,
+    val isMuted: Boolean = false,
+    val playbackRate: Float = 1.0f,
+    val videoTitle: String = "",
+    val hasActiveVideo: Boolean = false
+)
 
 data class BrowserUiState(
     val currentUrl: String = UrlUtils.YOUTUBE_MOBILE_URL,
@@ -48,6 +63,7 @@ data class BrowserUiState(
     val isNativeFullscreen: Boolean = false,
     val isCinemaExpanded: Boolean = false,
     val videoAspectMode: VideoAspectMode = VideoAspectMode.FILL,
+    val videoPlayerState: VideoPlayerState = VideoPlayerState(),
     val isToolbarCollapsed: Boolean = false,
     val blockedAdsCount: Int = 0,
     val errorMessage: String? = null,
@@ -168,7 +184,7 @@ class ParkPlayViewModel(
         _browserState.update {
             it.copy(
                 isCinemaExpanded = expanded,
-                isToolbarCollapsed = if (expanded) true else it.isToolbarCollapsed
+                isToolbarCollapsed = expanded
             )
         }
         if (expanded && settings.value.autoLandscapeFullscreen) {
@@ -182,6 +198,72 @@ class ParkPlayViewModel(
         val nextMode = _browserState.value.videoAspectMode.next()
         _browserState.update { it.copy(videoAspectMode = nextMode) }
         _browserCommands.tryEmit(BrowserCommand.SetVideoAspectMode(nextMode))
+    }
+
+    fun onVideoPlayerStateUpdated(newState: VideoPlayerState) {
+        _browserState.update { it.copy(videoPlayerState = newState) }
+    }
+
+    fun playPauseVideo() {
+        _browserState.update {
+            it.copy(
+                videoPlayerState = it.videoPlayerState.copy(
+                    isPlaying = !it.videoPlayerState.isPlaying
+                )
+            )
+        }
+        _browserCommands.tryEmit(BrowserCommand.PlayPauseVideo)
+    }
+
+    fun seekVideoTo(seconds: Double) {
+        val duration = _browserState.value.videoPlayerState.durationSec
+        val clamped = if (duration > 0.0) seconds.coerceIn(0.0, duration) else seconds.coerceAtLeast(0.0)
+        _browserState.update {
+            it.copy(
+                videoPlayerState = it.videoPlayerState.copy(currentTimeSec = clamped)
+            )
+        }
+        _browserCommands.tryEmit(BrowserCommand.SeekTo(clamped))
+    }
+
+    fun skipVideoBy(deltaSec: Double) {
+        val current = _browserState.value.videoPlayerState
+        val target = (current.currentTimeSec + deltaSec).let {
+            if (current.durationSec > 0.0) it.coerceIn(0.0, current.durationSec) else it.coerceAtLeast(0.0)
+        }
+        _browserState.update {
+            it.copy(
+                videoPlayerState = it.videoPlayerState.copy(currentTimeSec = target)
+            )
+        }
+        _browserCommands.tryEmit(BrowserCommand.SkipBy(deltaSec))
+    }
+
+    fun toggleVideoMute() {
+        _browserState.update {
+            it.copy(
+                videoPlayerState = it.videoPlayerState.copy(
+                    isMuted = !it.videoPlayerState.isMuted
+                )
+            )
+        }
+        _browserCommands.tryEmit(BrowserCommand.ToggleMute)
+    }
+
+    fun cycleVideoPlaybackRate() {
+        val currentRate = _browserState.value.videoPlayerState.playbackRate
+        val nextRate = when {
+            currentRate < 1.15f -> 1.25f
+            currentRate < 1.4f -> 1.5f
+            currentRate < 1.8f -> 2.0f
+            else -> 1.0f
+        }
+        _browserState.update {
+            it.copy(
+                videoPlayerState = it.videoPlayerState.copy(playbackRate = nextRate)
+            )
+        }
+        _browserCommands.tryEmit(BrowserCommand.SetPlaybackRate(nextRate))
     }
 
     fun setToolbarCollapsed(collapsed: Boolean) {
