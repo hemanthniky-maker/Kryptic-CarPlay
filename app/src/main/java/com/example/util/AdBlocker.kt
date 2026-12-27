@@ -312,7 +312,7 @@ object AdBlocker {
         return """
             (function() {
                 var host = (window.location.hostname || '').toLowerCase();
-                if (host.indexOf('music.youtube.com') !== -1) return;
+                var isMusic = host.indexOf('music.youtube.com') !== -1;
                 if (window.__krypticDocStartActive) return;
                 window.__krypticDocStartActive = true;
 
@@ -343,15 +343,18 @@ object AdBlocker {
                     });
                 } catch (e) {}
 
-                try {
-                    var _ytData = window.ytInitialData;
-                    if (_ytData) pruneAdKeys(_ytData, 0);
-                    Object.defineProperty(window, 'ytInitialData', {
-                        configurable: true,
-                        get: function() { return _ytData; },
-                        set: function(val) { _ytData = pruneAdKeys(val, 0); }
-                    });
-                } catch (e) {}
+                // Never trap ytInitialData on music.youtube.com (it drives library/navigation UI state)
+                if (!isMusic) {
+                    try {
+                        var _ytData = window.ytInitialData;
+                        if (_ytData) pruneAdKeys(_ytData, 0);
+                        Object.defineProperty(window, 'ytInitialData', {
+                            configurable: true,
+                            get: function() { return _ytData; },
+                            set: function(val) { _ytData = pruneAdKeys(val, 0); }
+                        });
+                    } catch (e) {}
+                }
 
                 try {
                     if (typeof Response !== 'undefined' && Response.prototype && Response.prototype.json) {
@@ -421,9 +424,6 @@ object AdBlocker {
 
                 var host = (window.location.hostname || '').toLowerCase();
                 if (host.indexOf('youtube.com') === -1) return 'CSS_ONLY';
-                // Keep YouTube Music completely free of JS JSON/player mutation loops that cause track skips and UI glitches
-                if (host.indexOf('music.youtube.com') !== -1) return 'MUSIC_PASSIVE_CSS';
-
                 if (window.__parkPlayShieldActive) return 'ALREADY_ACTIVE';
                 window.__parkPlayShieldActive = true;
 
@@ -476,6 +476,8 @@ object AdBlocker {
                     '.ytp-ad-skip-button-slot button',
                     '.ytp-ad-skip-button-text',
                     'button.ytp-skip-ad-button',
+                    'button.ytp-skip-ad-button-modern',
+                    'button[class*="skip-ad"]',
                     '[id^="skip-button"] button',
                     'button[aria-label*="Skip ad" i]'
                 ].join(',');

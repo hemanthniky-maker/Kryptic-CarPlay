@@ -58,13 +58,15 @@ class YouTubeMusicDeepTest {
 
         val docStart = AdBlocker.buildDocumentStartYouTubeScript()
         assertTrue(docStart.contains("music.youtube.com"))
+        assertFalse("Should not bail out completely on music.youtube.com", docStart.contains("if (host.indexOf('music.youtube.com') !== -1) return;"))
+        assertTrue("Should guard ytInitialData away from music.youtube.com", docStart.contains("if (!isMusic)"))
         assertTrue(docStart.contains("/youtubei/v1/player"))
         assertTrue(docStart.contains("/youtubei/v1/next"))
         assertFalse("Should not prune /youtubei/v1/browse", docStart.contains("/youtubei/v1/browse"))
         assertFalse("Should not delete ptrackingUrl", docStart.contains("ptrackingUrl"))
 
         val cosmetic = AdBlocker.buildCosmeticAndSkipScript()
-        assertTrue("Should bail out of JS mutation loop on music.youtube.com", cosmetic.contains("MUSIC_PASSIVE_CSS"))
+        assertFalse("Should run safe class-only skip/mute fallback on music.youtube.com", cosmetic.contains("MUSIC_PASSIVE_CSS"))
         assertFalse("Should not hide tp-yt-iron-overlay-backdrop", cosmetic.contains("tp-yt-iron-overlay-backdrop"))
         assertFalse("Should not hide ytmusic-mealbar-promo-renderer", cosmetic.contains("ytmusic-mealbar-promo-renderer"))
         assertFalse("Should not match generic Skip aria-label buttons", cosmetic.contains("button[aria-label*=\"Skip\" i].ytp-button"))
@@ -148,11 +150,11 @@ class YouTubeMusicDeepTest {
         assertEquals(R.drawable.ic_media_pause_bold, notification.actions[1].getIcon().resId)
         assertEquals(R.drawable.ic_media_next_bold, notification.actions[2].getIcon().resId)
 
-        // Check icon resources are sized generously (48dp bold solid icons)
+        // Check icon resources are sized cleanly (28dp rounded solid icons matching SystemUI media card)
         val prevDrawable = context.getDrawable(R.drawable.ic_media_prev_bold)!!
         val nextDrawable = context.getDrawable(R.drawable.ic_media_next_bold)!!
-        assertTrue(prevDrawable.intrinsicWidth >= 48)
-        assertTrue(nextDrawable.intrinsicWidth >= 48)
+        assertTrue("Prev icon should be balanced 24-32dp", prevDrawable.intrinsicWidth in 24..32)
+        assertTrue("Next icon should be balanced 24-32dp", nextDrawable.intrinsicWidth in 24..32)
 
         // Verify Android 13+ PlaybackState uses CustomActions with our bold solid icons
         // (so SystemUI renders our drawables instead of overriding with thin hollow icons)
