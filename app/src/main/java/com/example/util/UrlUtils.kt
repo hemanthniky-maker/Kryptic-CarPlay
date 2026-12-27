@@ -450,6 +450,10 @@ object UrlUtils {
 
     fun buildPlayScript(): String = """
         (function() {
+            var h = window.__krypticMediaHandlers && window.__krypticMediaHandlers.play;
+            if (typeof h === 'function') {
+                try { h({ action: 'play' }); return 'HANDLER_PLAY'; } catch (e) {}
+            }
             var v = $ACTIVE_VIDEO_JS;
             if (!v) return 'NO_VIDEO';
             if (v.paused || v.ended) {
@@ -461,6 +465,10 @@ object UrlUtils {
 
     fun buildPauseScript(): String = """
         (function() {
+            var h = window.__krypticMediaHandlers && window.__krypticMediaHandlers.pause;
+            if (typeof h === 'function') {
+                try { h({ action: 'pause' }); return 'HANDLER_PAUSE'; } catch (e) {}
+            }
             var v = $ACTIVE_VIDEO_JS;
             if (!v) return 'NO_VIDEO';
             v.pause();
@@ -470,12 +478,39 @@ object UrlUtils {
 
     fun buildSkipNextScript(): String = """
         (function() {
-            var btn = document.querySelector(
-                'ytmusic-player-bar .next-button, .ytp-next-button, button[aria-label*="Next song" i], button[aria-label*="Next video" i], button[aria-label="Next" i]'
-            );
-            if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
-                btn.click();
-                return 'CLICKED_NEXT';
+            var h = window.__krypticMediaHandlers && window.__krypticMediaHandlers.nexttrack;
+            if (typeof h === 'function') {
+                try { h({ action: 'nexttrack' }); return 'HANDLER_NEXT'; } catch (e) {}
+            }
+            var selectors = [
+                'ytmusic-player-bar tp-yt-paper-icon-button#next-button',
+                'ytmusic-player-bar tp-yt-paper-icon-button.next-button',
+                'ytmusic-player-bar button.next-button',
+                'ytmusic-player-bar .next-button',
+                '.ytp-next-button',
+                'button[aria-label*="Next song" i]',
+                'button[aria-label*="Next track" i]',
+                'button[aria-label*="Next video" i]',
+                'tp-yt-paper-icon-button[aria-label*="Next" i]',
+                'button[aria-label="Next" i]',
+                'button[title*="Next" i]'
+            ];
+            for (var i = 0; i < selectors.length; i++) {
+                var nodes = document.querySelectorAll(selectors[i]);
+                for (var j = 0; j < nodes.length; j++) {
+                    var el = nodes[j];
+                    if (!el || el.disabled || el.hidden || el.getAttribute('aria-disabled') === 'true') continue;
+                    var target = el.querySelector && el.querySelector('button') ? el.querySelector('button') : el;
+                    if (target.disabled || target.getAttribute('aria-disabled') === 'true') continue;
+                    var rect = (typeof el.getBoundingClientRect === 'function') ? el.getBoundingClientRect() : { width: 1, height: 1 };
+                    if (rect.width === 0 && rect.height === 0) continue;
+                    try {
+                        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                    } catch (e) {
+                        if (typeof target.click === 'function') target.click();
+                    }
+                    return 'CLICKED_NEXT';
+                }
             }
             var v = $ACTIVE_VIDEO_JS;
             if (v) {
@@ -489,12 +524,39 @@ object UrlUtils {
 
     fun buildSkipPreviousScript(): String = """
         (function() {
-            var btn = document.querySelector(
-                'ytmusic-player-bar .previous-button, .ytp-prev-button, button[aria-label*="Previous song" i], button[aria-label*="Previous video" i], button[aria-label="Previous" i]'
-            );
-            if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
-                btn.click();
-                return 'CLICKED_PREV';
+            var h = window.__krypticMediaHandlers && window.__krypticMediaHandlers.previoustrack;
+            if (typeof h === 'function') {
+                try { h({ action: 'previoustrack' }); return 'HANDLER_PREV'; } catch (e) {}
+            }
+            var selectors = [
+                'ytmusic-player-bar tp-yt-paper-icon-button#previous-button',
+                'ytmusic-player-bar tp-yt-paper-icon-button.previous-button',
+                'ytmusic-player-bar button.previous-button',
+                'ytmusic-player-bar .previous-button',
+                '.ytp-prev-button',
+                'button[aria-label*="Previous song" i]',
+                'button[aria-label*="Previous track" i]',
+                'button[aria-label*="Previous video" i]',
+                'tp-yt-paper-icon-button[aria-label*="Previous" i]',
+                'button[aria-label="Previous" i]',
+                'button[title*="Previous" i]'
+            ];
+            for (var i = 0; i < selectors.length; i++) {
+                var nodes = document.querySelectorAll(selectors[i]);
+                for (var j = 0; j < nodes.length; j++) {
+                    var el = nodes[j];
+                    if (!el || el.disabled || el.hidden || el.getAttribute('aria-disabled') === 'true') continue;
+                    var target = el.querySelector && el.querySelector('button') ? el.querySelector('button') : el;
+                    if (target.disabled || target.getAttribute('aria-disabled') === 'true') continue;
+                    var rect = (typeof el.getBoundingClientRect === 'function') ? el.getBoundingClientRect() : { width: 1, height: 1 };
+                    if (rect.width === 0 && rect.height === 0) continue;
+                    try {
+                        target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                    } catch (e) {
+                        if (typeof target.click === 'function') target.click();
+                    }
+                    return 'CLICKED_PREV';
+                }
             }
             var v = $ACTIVE_VIDEO_JS;
             if (v) {
@@ -509,10 +571,15 @@ object UrlUtils {
         val safeSec = seconds.coerceAtLeast(0.0)
         return """
             (function() {
+                var h = window.__krypticMediaHandlers && window.__krypticMediaHandlers.seekto;
+                if (typeof h === 'function') {
+                    try { h({ action: 'seekto', seekTime: $safeSec }); return 'HANDLER_SEEK'; } catch (e) {}
+                }
                 var v = $ACTIVE_VIDEO_JS;
-                if (!v) return;
+                if (!v) return 'NO_VIDEO';
                 var dur = (typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0) ? v.duration : $safeSec;
                 v.currentTime = Math.max(0, Math.min(dur, $safeSec));
+                return 'SEEKED';
             })();
         """.trimIndent()
     }

@@ -85,8 +85,7 @@ object AdBlocker {
         "/pagead/",
         "/ptracking",
         "/get_midroll_info",
-        "/pcs/activeview",
-        "/youtubei/v1/att/get"
+        "/pcs/activeview"
     )
 
     /**
@@ -340,8 +339,7 @@ object AdBlocker {
                         Response.prototype.json = function() {
                             var respUrl = (this && this.url) ? String(this.url) : '';
                             if (respUrl.indexOf('/youtubei/v1/player') !== -1 ||
-                                respUrl.indexOf('/youtubei/v1/next') !== -1 ||
-                                respUrl.indexOf('/youtubei/v1/browse') !== -1) {
+                                respUrl.indexOf('/youtubei/v1/next') !== -1) {
                                 return origJson.apply(this, arguments).then(function(data) {
                                     return pruneAdKeys(data, 0);
                                 });
@@ -384,7 +382,6 @@ object AdBlocker {
                         'ytd-mealbar-promo-renderer,',
                         'ytd-enforcement-message-view-model,',
                         'ytmusic-mealbar-promo-renderer,',
-                        'tp-yt-iron-overlay-backdrop,',
                         '.ytp-ad-overlay-container,',
                         '.ytp-ad-image-overlay,',
                         '.ytp-ad-text-overlay,',

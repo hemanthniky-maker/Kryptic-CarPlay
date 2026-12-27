@@ -601,7 +601,7 @@ fun BrowserScreen(
             override fun onSkipNextFromNotification() {
                 mainHandler.post {
                     webView.evaluateJavascript(UrlUtils.buildSkipNextScript()) {
-                        mainHandler.postDelayed({ pushRefreshedMediaState() }, 450L)
+                        mainHandler.postDelayed({ pushRefreshedMediaState() }, 750L)
                     }
                 }
             }
@@ -609,7 +609,7 @@ fun BrowserScreen(
             override fun onSkipPreviousFromNotification() {
                 mainHandler.post {
                     webView.evaluateJavascript(UrlUtils.buildSkipPreviousScript()) {
-                        mainHandler.postDelayed({ pushRefreshedMediaState() }, 450L)
+                        mainHandler.postDelayed({ pushRefreshedMediaState() }, 750L)
                     }
                 }
             }

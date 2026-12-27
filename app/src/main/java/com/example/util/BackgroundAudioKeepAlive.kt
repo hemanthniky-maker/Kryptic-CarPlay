@@ -30,29 +30,52 @@ object BackgroundAudioKeepAlive {
     }
 
     /**
-     * Document-start Page Visibility API override scoped strictly to YouTube & YouTube Music
-     * so they do not auto-pause when the phone screen locks or switches away.
+     * Document-start Page Visibility keep-alive + official Web MediaSession handler capture
+     * scoped strictly to YouTube & YouTube Music so lock-screen audio stays active and
+     * Next / Previous / Play / Pause / Seek trigger the site's native internal handlers.
      */
     fun buildVisibilityKeepAliveScript(): String = """
         (function() {
-            if (window.__krypticVisibilityPatched) return;
-            window.__krypticVisibilityPatched = true;
-            try {
-                Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
-                Object.defineProperty(document, 'webkitHidden', { get: function() { return false; }, configurable: true });
-                Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
-                Object.defineProperty(document, 'webkitVisibilityState', { get: function() { return 'visible'; }, configurable: true });
-            } catch (e) {}
-            ['visibilitychange', 'webkitvisibilitychange', 'pagehide'].forEach(function(evt) {
+            if (!window.__krypticVisibilityPatched) {
+                window.__krypticVisibilityPatched = true;
                 try {
-                    window.addEventListener(evt, function(e) {
-                        e.stopImmediatePropagation();
-                    }, true);
-                    document.addEventListener(evt, function(e) {
-                        e.stopImmediatePropagation();
-                    }, true);
+                    Object.defineProperty(document, 'hidden', { get: function() { return false; }, configurable: true });
+                    Object.defineProperty(document, 'webkitHidden', { get: function() { return false; }, configurable: true });
+                    Object.defineProperty(document, 'visibilityState', { get: function() { return 'visible'; }, configurable: true });
+                    Object.defineProperty(document, 'webkitVisibilityState', { get: function() { return 'visible'; }, configurable: true });
                 } catch (e) {}
-            });
+                ['visibilitychange', 'webkitvisibilitychange'].forEach(function(evt) {
+                    try {
+                        window.addEventListener(evt, function(e) {
+                            e.stopImmediatePropagation();
+                        }, true);
+                        document.addEventListener(evt, function(e) {
+                            e.stopImmediatePropagation();
+                        }, true);
+                    } catch (e) {}
+                });
+            }
+
+            if (!window.__krypticMediaSessionHooked) {
+                window.__krypticMediaSessionHooked = true;
+                window.__krypticMediaHandlers = window.__krypticMediaHandlers || {};
+                try {
+                    var ms = navigator && navigator.mediaSession;
+                    if (ms && typeof ms.setActionHandler === 'function') {
+                        var origSetHandler = ms.setActionHandler.bind(ms);
+                        ms.setActionHandler = function(action, handler) {
+                            if (action) {
+                                if (typeof handler === 'function') {
+                                    window.__krypticMediaHandlers[action] = handler;
+                                } else {
+                                    delete window.__krypticMediaHandlers[action];
+                                }
+                            }
+                            return origSetHandler(action, handler);
+                        };
+                    }
+                } catch (e) {}
+            }
         })();
     """.trimIndent()
 }

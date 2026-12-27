@@ -30,7 +30,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "w411dp-h915dp-xxhdpi")
 class NavigationVerificationTest {
 
     @get:Rule
@@ -67,9 +67,10 @@ class NavigationVerificationTest {
         composeRule.onNodeWithTag("nav_settings").assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithTag("nav_browser").fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithTag("nav_library").fetchSemanticsNodes().isEmpty())
-        composeRule.onNodeWithTag("hero_launch_youtube_button").assertIsDisplayed()
         composeRule.onNodeWithTag("home_search_input").assertIsDisplayed()
         composeRule.onNodeWithTag("home_add_bookmark_button").assertIsDisplayed()
+        // No YouTube hero bias — Resume pill only shows during an active session
+        assertTrue(composeRule.onAllNodesWithTag("hero_resume_last_button").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -117,14 +118,21 @@ class NavigationVerificationTest {
     }
 
     @Test
+    @Config(sdk = [36], qualifiers = "w320dp-h470dp-mdpi")
     fun homeSearch_andBookmarkDialog_navigateCleanly() {
         dismissSafetyDialogIfShown()
 
         // Open and cancel Add Bookmark dialog from Home
         composeRule.onNodeWithTag("home_add_bookmark_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Cancel").performClick()
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bookmark_cancel_button")
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+        composeRule.onNodeWithTag("bookmark_cancel_button").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            composeRule.onAllNodesWithTag("bookmark_cancel_button")
+                .fetchSemanticsNodes().isEmpty()
+        }
         composeRule.onNodeWithTag("home_search_input").assertIsDisplayed()
 
         // Enter URL on Home search bar -> navigates into Browser with slim top bar
@@ -141,14 +149,15 @@ class NavigationVerificationTest {
     }
 
     @Test
-    fun tappingNetflix_opensDirectBrowserWithDrmNotice_andBackStackWorks() {
+    fun tappingNetflix_opensDirectBrowserInDesktopMode_andBackStackWorks() {
         dismissSafetyDialogIfShown()
         waitForSeededApps()
 
         composeRule.onNodeWithText("Netflix").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("browser_slim_top_bar").assertIsDisplayed()
-        composeRule.onNodeWithTag("browser_drm_notice").assertIsDisplayed()
+        // Netflix opens directly in Desktop mode so the Mobile DRM warning banner stays hidden
+        assertTrue(composeRule.onAllNodesWithTag("browser_drm_notice").fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithTag("browser_site_switch_overlay").assertIsDisplayed()
 
         // Open menu -> Back #1 closes menu, stays in Browser
@@ -177,25 +186,27 @@ class NavigationVerificationTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("browser_slim_top_bar").assertIsDisplayed()
 
-        // Tap slim top bar Home button -> returns to Home and shows single Resume card
+        // Tap slim top bar Home button -> clean-slate Home closes the browser session
         composeRule.onNodeWithTag("browser_bar_home_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("hero_resume_last_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_search_input").assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithTag("hero_resume_last_button").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
-    fun browserBack_withEmptyHistory_returnsToHome() {
+    fun browserBack_withEmptyHistory_returnsToCleanHome() {
         dismissSafetyDialogIfShown()
         waitForSeededApps()
 
-        composeRule.onNodeWithTag("hero_launch_youtube_button").performClick()
+        composeRule.onNodeWithText("YouTube").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("browser_slim_top_bar").assertIsDisplayed()
 
         composeRule.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("home_search_input").assertIsDisplayed()
-        composeRule.onNodeWithTag("hero_resume_last_button").assertIsDisplayed()
+        // Clean-slate Home resets active session on explicit return Home
+        assertTrue(composeRule.onAllNodesWithTag("hero_resume_last_button").fetchSemanticsNodes().isEmpty())
     }
 
     @Test
@@ -217,18 +228,19 @@ class NavigationVerificationTest {
     }
 
     @Test
-    fun defaults_mobileView_exploreSignedOut_siteSwitchOverlay_andFavicons() = runTest {
+    fun defaults_streamingDesktopMode_siteSwitchOverlay_andFavicons() = runTest {
         assertEquals(SearchEngine.GOOGLE, AppSettings().searchEngine)
         assertEquals("", BrowserUiState().currentUrl)
+        assertEquals(VideoAspectMode.FIT, BrowserUiState().videoAspectMode)
         assertTrue(UrlUtils.resolveInput("cats", SearchEngine.GOOGLE).startsWith("https://www.google.com/search?q="))
 
-        // Mobile view by default unless user explicitly enables Desktop mode
+        // YouTube & YT Music stay Mobile by default; DRM streaming sites default to Desktop
         assertFalse(UrlUtils.smartDesktopModeForUrl("https://m.youtube.com", defaultDesktop = false))
         assertFalse(UrlUtils.smartDesktopModeForUrl("https://music.youtube.com", defaultDesktop = false))
-        assertFalse(UrlUtils.smartDesktopModeForUrl("https://www.netflix.com", defaultDesktop = false))
-        assertFalse(UrlUtils.smartDesktopModeForUrl("https://www.hotstar.com/in", defaultDesktop = false))
-        assertFalse(UrlUtils.smartDesktopModeForUrl("https://tv.apple.com", defaultDesktop = false))
-        assertFalse(UrlUtils.smartDesktopModeForUrl("https://www.primevideo.com", defaultDesktop = false))
+        assertTrue(UrlUtils.smartDesktopModeForUrl("https://www.netflix.com", defaultDesktop = false))
+        assertTrue(UrlUtils.smartDesktopModeForUrl("https://www.hotstar.com/in", defaultDesktop = false))
+        assertTrue(UrlUtils.smartDesktopModeForUrl("https://tv.apple.com", defaultDesktop = false))
+        assertTrue(UrlUtils.smartDesktopModeForUrl("https://www.primevideo.com", defaultDesktop = false))
 
         assertTrue(UrlUtils.isYouTubeBareHome("https://m.youtube.com"))
         assertFalse(UrlUtils.isYouTubeBareHome("https://m.youtube.com/results?search_query=music"))
@@ -244,52 +256,52 @@ class NavigationVerificationTest {
         assertFalse(UrlUtils.isDrmStreamingSite("https://m.youtube.com"))
 
         val app = ApplicationProvider.getApplicationContext<ParkPlayApp>()
-        val signedOutVm = ParkPlayViewModel(app.container.repository, app.container.settingsRepository) { false }
-        val signedInVm = ParkPlayViewModel(app.container.repository, app.container.settingsRepository) { true }
+        val vm = ParkPlayViewModel(app.container.repository, app.container.settingsRepository) { false }
         val mediaVm = LocalMediaViewModel(app.container.repository)
 
         AppDestination.entries.forEach { dest ->
-            signedOutVm.navigateTo(dest)
-            assertEquals(dest, signedOutVm.currentDestination.value)
+            vm.navigateTo(dest)
+            assertEquals(dest, vm.currentDestination.value)
         }
 
-        // Signed-out bare YouTube opens Explore feed with site-switch curtain active
-        signedOutVm.openUrlInBrowser("https://m.youtube.com")
-        assertEquals(UrlUtils.YOUTUBE_EXPLORE_URL, signedOutVm.browserState.value.currentUrl)
-        assertFalse(signedOutVm.browserState.value.isDesktopMode)
-        assertTrue(signedOutVm.browserState.value.isSwitchingSite)
-        signedOutVm.onPageCommitVisible(UrlUtils.YOUTUBE_EXPLORE_URL)
-        assertFalse(signedOutVm.browserState.value.isSwitchingSite)
+        // YouTube opens in Mobile mode with site-switch curtain active
+        vm.openUrlInBrowser("https://m.youtube.com")
+        assertEquals(UrlUtils.YOUTUBE_MOBILE_URL, vm.browserState.value.currentUrl)
+        assertFalse(vm.browserState.value.isDesktopMode)
+        assertTrue(vm.browserState.value.isSwitchingSite)
+        vm.onPageCommitVisible(UrlUtils.YOUTUBE_MOBILE_URL)
+        assertFalse(vm.browserState.value.isSwitchingSite)
 
-        // Switching to Netflix triggers opaque site-switch curtain until Netflix commits
-        signedOutVm.openUrlInBrowser("https://www.netflix.com")
-        assertEquals("https://www.netflix.com", signedOutVm.browserState.value.currentUrl)
-        assertFalse(signedOutVm.browserState.value.isDesktopMode)
-        assertTrue(signedOutVm.browserState.value.isSwitchingSite)
+        // Switching to Netflix auto-enables Desktop mode & keeps opaque curtain until Netflix commits
+        vm.openUrlInBrowser("https://www.netflix.com")
+        assertEquals("https://www.netflix.com", vm.browserState.value.currentUrl)
+        assertTrue(vm.browserState.value.isDesktopMode)
+        assertTrue(vm.browserState.value.isSwitchingSite)
         // Old YouTube commit must NOT drop the curtain while Netflix is loading
-        signedOutVm.onPageCommitVisible("https://m.youtube.com/feed/explore")
-        assertTrue(signedOutVm.browserState.value.isSwitchingSite)
-        signedOutVm.onPageCommitVisible("https://www.netflix.com/browse")
-        assertFalse(signedOutVm.browserState.value.isSwitchingSite)
+        vm.onPageCommitVisible("https://m.youtube.com/feed/explore")
+        assertTrue(vm.browserState.value.isSwitchingSite)
+        vm.onPageCommitVisible("https://www.netflix.com/browse")
+        assertFalse(vm.browserState.value.isSwitchingSite)
 
-        // Signed-in YouTube opens personalized home feed
-        signedInVm.openUrlInBrowser("https://m.youtube.com")
-        assertEquals(UrlUtils.YOUTUBE_MOBILE_URL, signedInVm.browserState.value.currentUrl)
+        // Returning Home closes the browser session cleanly while preserving videoAspectMode
+        vm.setVideoAspectMode(VideoAspectMode.ZOOM)
+        assertEquals(VideoAspectMode.ZOOM, vm.browserState.value.videoAspectMode)
+        vm.navigateTo(AppDestination.HOME)
+        assertFalse(vm.browserState.value.hasStartedSession)
+        assertEquals("", vm.browserState.value.currentUrl)
+        assertEquals(VideoAspectMode.ZOOM, vm.browserState.value.videoAspectMode)
 
-        signedOutVm.setVideoAspectMode(VideoAspectMode.ZOOM)
-        assertEquals(VideoAspectMode.ZOOM, signedOutVm.browserState.value.videoAspectMode)
+        vm.onCinemaModeResult(true)
+        assertTrue(vm.browserState.value.isCinemaExpanded)
+        vm.onCinemaModeResult(false)
+        assertFalse(vm.browserState.value.isCinemaExpanded)
 
-        signedOutVm.onCinemaModeResult(true)
-        assertTrue(signedOutVm.browserState.value.isCinemaExpanded)
-        signedOutVm.onCinemaModeResult(false)
-        assertFalse(signedOutVm.browserState.value.isCinemaExpanded)
+        vm.onNativeFullscreenChanged(true)
+        assertTrue(vm.browserState.value.isNativeFullscreen)
+        vm.onNativeFullscreenChanged(false)
+        assertFalse(vm.browserState.value.isNativeFullscreen)
 
-        signedOutVm.onNativeFullscreenChanged(true)
-        assertTrue(signedOutVm.browserState.value.isNativeFullscreen)
-        signedOutVm.onNativeFullscreenChanged(false)
-        assertFalse(signedOutVm.browserState.value.isNativeFullscreen)
-
-        signedOutVm.saveBookmark(0, "Test Clip", "https://example.com/clip", BookmarkCategory.VIDEO)
+        vm.saveBookmark(0, "Test Clip", "https://example.com/clip", BookmarkCategory.VIDEO)
         assertNull(mediaVm.uiState.value.activeVideo)
         mediaVm.closeActiveVideo()
         assertNull(mediaVm.uiState.value.activeVideo)

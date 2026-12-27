@@ -112,6 +112,13 @@ class MediaPlaybackService : Service() {
     private var currentPlaybackRate: Float = 1f
     private var isPlaying: Boolean = true
     private var isInForeground: Boolean = false
+    private var lastMetadataKey: String? = null
+    private var lastNotificationKey: String? = null
+    private var lastStateIsPlaying: Boolean? = null
+    private var lastStateDurationMs: Long = -1L
+    private var lastStateRate: Float = -1f
+    private var lastStatePositionMs: Long = -1L
+    private var lastStateElapsedMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -304,43 +311,80 @@ class MediaPlaybackService : Service() {
         }
     }
 
-    private fun updateSessionAndNotification() {
+    private fun updateSessionAndNotification(forceRefresh: Boolean = false) {
         val artwork = activeArtworkBitmap()
         val session = mediaSession
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        var metadataChanged = false
+        var notificationChanged = false
+        var stateChanged = false
+
         if (session != null) {
             val stateCode = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-            var actions = PlaybackState.ACTION_PLAY or
-                PlaybackState.ACTION_PAUSE or
-                PlaybackState.ACTION_PLAY_PAUSE or
-                PlaybackState.ACTION_STOP or
-                PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                PlaybackState.ACTION_SKIP_TO_NEXT
-            if (currentDurationMs > 0L) {
-                actions = actions or PlaybackState.ACTION_SEEK_TO
-            }
             val speed = if (isPlaying) currentPlaybackRate else 0f
-            session.setPlaybackState(
-                PlaybackState.Builder()
-                    .setActions(actions)
-                    .setState(stateCode, currentPositionMs, speed)
-                    .build()
-            )
-            val metaBuilder = MediaMetadata.Builder()
-                .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
-                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentSubtitle)
-            if (currentAlbum.isNotBlank()) {
-                metaBuilder.putString(MediaMetadata.METADATA_KEY_ALBUM, currentAlbum)
+            val predictedPos = if (lastStateIsPlaying == true && lastStateElapsedMs > 0L) {
+                lastStatePositionMs + ((nowElapsed - lastStateElapsedMs) * lastStateRate).toLong()
+            } else {
+                lastStatePositionMs
             }
-            if (currentDurationMs > 0L) {
-                metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs)
+            val positionDrifted = lastStatePositionMs < 0L || kotlin.math.abs(currentPositionMs - predictedPos) > 2_000L
+            if (forceRefresh ||
+                lastStateIsPlaying != isPlaying ||
+                lastStateRate != speed ||
+                lastStateDurationMs != currentDurationMs ||
+                positionDrifted
+            ) {
+                var actions = PlaybackState.ACTION_PLAY or
+                    PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_PLAY_PAUSE or
+                    PlaybackState.ACTION_STOP or
+                    PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                    PlaybackState.ACTION_SKIP_TO_NEXT
+                if (currentDurationMs > 0L) {
+                    actions = actions or PlaybackState.ACTION_SEEK_TO
+                }
+                session.setPlaybackState(
+                    PlaybackState.Builder()
+                        .setActions(actions)
+                        .setState(stateCode, currentPositionMs, speed)
+                        .build()
+                )
+                lastStateIsPlaying = isPlaying
+                lastStateRate = speed
+                lastStateDurationMs = currentDurationMs
+                lastStatePositionMs = currentPositionMs
+                lastStateElapsedMs = nowElapsed
+                stateChanged = true
             }
-            if (artwork != null) {
-                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork)
-                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, artwork)
-                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artwork)
+
+            val artworkId = artwork?.let { System.identityHashCode(it) } ?: 0
+            val metadataKey = "$currentTitle|$currentSubtitle|$currentAlbum|$currentDurationMs|$artworkId"
+            if (forceRefresh || metadataKey != lastMetadataKey) {
+                val metaBuilder = MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, currentSubtitle)
+                if (currentAlbum.isNotBlank()) {
+                    metaBuilder.putString(MediaMetadata.METADATA_KEY_ALBUM, currentAlbum)
+                }
+                if (currentDurationMs > 0L) {
+                    metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs)
+                }
+                if (artwork != null) {
+                    metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork)
+                    metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, artwork)
+                    metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artwork)
+                }
+                session.setMetadata(metaBuilder.build())
+                lastMetadataKey = metadataKey
+                metadataChanged = true
             }
-            session.setMetadata(metaBuilder.build())
         }
+
+        val notifArtworkId = artwork?.let { System.identityHashCode(it) } ?: 0
+        val notificationKey = "$currentTitle|$currentSubtitle|$isPlaying|$notifArtworkId"
+        notificationChanged = forceRefresh || !isInForeground || notificationKey != lastNotificationKey
+        if (!notificationChanged && !metadataChanged && !stateChanged) return
+        if (!notificationChanged) return
 
         val notification = buildNotification(session, artwork)
         runCatching {
@@ -359,6 +403,7 @@ class MediaPlaybackService : Service() {
                 val manager = getSystemService(NotificationManager::class.java)
                 manager?.notify(NOTIFICATION_ID, notification)
             }
+            lastNotificationKey = notificationKey
         }
     }
 
@@ -478,6 +523,10 @@ class MediaPlaybackService : Service() {
 
     private fun stopForegroundCompat() {
         isInForeground = false
+        lastMetadataKey = null
+        lastNotificationKey = null
+        lastStateIsPlaying = null
+        lastStatePositionMs = -1L
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
