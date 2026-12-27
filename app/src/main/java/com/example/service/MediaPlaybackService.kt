@@ -262,15 +262,32 @@ class MediaPlaybackService : Service() {
             }
             val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
                 ?: return null
-            if (decoded.width > maxDimPx || decoded.height > maxDimPx) {
-                val scale = maxDimPx.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
-                val scaledW = (decoded.width * scale).toInt().coerceAtLeast(1)
-                val scaledH = (decoded.height * scale).toInt().coerceAtLeast(1)
-                Bitmap.createScaledBitmap(decoded, scaledW, scaledH, true).also {
-                    if (it != decoded) decoded.recycle()
+            // Strip 4:3 black top/bottom letterbox bars from i.ytimg.com hqdefault thumbnails
+            val cropped = if (rawUrl.contains("i.ytimg.com", ignoreCase = true) &&
+                rawUrl.contains("hqdefault", ignoreCase = true) &&
+                decoded.height > 100 && decoded.width > decoded.height
+            ) {
+                val cropH = (decoded.width * 9) / 16
+                if (cropH in 60 until decoded.height) {
+                    val yOffset = (decoded.height - cropH) / 2
+                    Bitmap.createBitmap(decoded, 0, yOffset, decoded.width, cropH).also {
+                        if (it != decoded) decoded.recycle()
+                    }
+                } else {
+                    decoded
                 }
             } else {
                 decoded
+            }
+            if (cropped.width > maxDimPx || cropped.height > maxDimPx) {
+                val scale = maxDimPx.toFloat() / maxOf(cropped.width, cropped.height).toFloat()
+                val scaledW = (cropped.width * scale).toInt().coerceAtLeast(1)
+                val scaledH = (cropped.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(cropped, scaledW, scaledH, true).also {
+                    if (it != cropped) cropped.recycle()
+                }
+            } else {
+                cropped
             }
         } catch (_: Exception) {
             null
@@ -361,9 +378,9 @@ class MediaPlaybackService : Service() {
         val stopIntent = serviceActionIntent(4, ACTION_STOP)
 
         val playPauseIcon = if (isPlaying) {
-            android.R.drawable.ic_media_pause
+            R.drawable.ic_media_pause_bold
         } else {
-            android.R.drawable.ic_media_play
+            R.drawable.ic_media_play_bold
         }
         val playPauseLabel = if (isPlaying) {
             getString(R.string.player_pause)
@@ -385,7 +402,7 @@ class MediaPlaybackService : Service() {
         }
 
         builder
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_kryptic)
             .setContentTitle(currentTitle)
             .setContentText(currentSubtitle.ifBlank { getString(R.string.app_name) })
             .setContentIntent(openAppIntent)
@@ -396,7 +413,7 @@ class MediaPlaybackService : Service() {
             .setOnlyAlertOnce(true)
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous,
+                    R.drawable.ic_media_prev_bold,
                     "Previous",
                     prevIntent
                 ).build()
@@ -410,7 +427,7 @@ class MediaPlaybackService : Service() {
             )
             .addAction(
                 Notification.Action.Builder(
-                    android.R.drawable.ic_media_next,
+                    R.drawable.ic_media_next_bold,
                     "Next",
                     nextIntent
                 ).build()

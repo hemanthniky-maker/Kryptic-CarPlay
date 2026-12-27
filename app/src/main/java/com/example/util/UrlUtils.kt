@@ -310,26 +310,48 @@ object UrlUtils {
         (function() {
             var v = $ACTIVE_VIDEO_JS;
             var ms = (navigator && navigator.mediaSession && navigator.mediaSession.metadata) ? navigator.mediaSession.metadata : null;
-            var titleEl = document.querySelector('ytmusic-player-bar .title, .slim-video-information-title, .ytm-slim-video-information-title, h1.ytd-watch-metadata, h1.title');
+            var isYtMusic = /music\.youtube\.com/i.test(location.hostname || '');
+            var isYouTube = /youtube\.com|youtu\.be/i.test(location.hostname || '');
+
+            var titleEl = document.querySelector('ytmusic-player-bar .title, ytmusic-player-bar yt-formatted-string.title, .slim-video-information-title, .ytm-slim-video-information-title, h1.ytd-watch-metadata, h1.title');
             var rawTitle = (ms && ms.title) ? String(ms.title).trim() : ((titleEl && titleEl.textContent) ? titleEl.textContent.trim() : (document.title || ''));
             rawTitle = rawTitle.replace(/\s*-\s*YouTube(\s*Music)?\s*$/i, '').trim();
 
-            var artistEl = document.querySelector('ytmusic-player-bar .byline a, .slim-owner-icon-and-title .ytm-slim-owner-name, ytd-video-owner-renderer #channel-name a, .ytm-channel-name');
-            var artist = (ms && ms.artist) ? String(ms.artist).trim() : ((artistEl && artistEl.textContent) ? artistEl.textContent.trim() : '');
+            var artist = (ms && ms.artist) ? String(ms.artist).trim() : '';
             var album = (ms && ms.album) ? String(ms.album).trim() : '';
+            if (!artist) {
+                var bylineEl = document.querySelector('ytmusic-player-bar .byline, ytmusic-player-bar .subtitle, .slim-owner-icon-and-title .ytm-slim-owner-name, ytd-video-owner-renderer #channel-name a, .ytm-channel-name');
+                if (bylineEl && bylineEl.textContent) {
+                    var parts = bylineEl.textContent.trim().split('•').map(function(s) { return s.trim(); }).filter(Boolean);
+                    if (parts.length > 0) artist = parts[0];
+                    if (!album && parts.length > 1 && !/^\d{4}$/.test(parts[1]) && !/views|likes|plays/i.test(parts[1])) {
+                        album = parts[1];
+                    }
+                }
+            }
+
+            function isGenericLogoUrl(u) {
+                if (!u || typeof u !== 'string') return true;
+                var l = u.toLowerCase();
+                if (l.indexOf('http') !== 0) return true;
+                if (l.indexOf('music.youtube.com/img/') !== -1) return true;
+                if (l.indexOf('favicon') !== -1 || l.indexOf('logo') !== -1 || l.indexOf('ytm_logo') !== -1) return true;
+                if (l.indexOf('youtube_music') !== -1 || l.indexOf('default_banner') !== -1 || l.indexOf('on_platform') !== -1) return true;
+                if (l.indexOf('transparent') !== -1 || l.indexOf('pixel') !== -1) return true;
+                return false;
+            }
 
             var artworkUrl = '';
             try {
+                // 1) Web MediaSession API artwork (highest priority, filtering generic logos)
                 if (ms && ms.artwork && ms.artwork.length) {
                     var bestScore = -1;
                     for (var i = 0; i < ms.artwork.length; i++) {
                         var art = ms.artwork[i];
-                        if (!art || !art.src) continue;
+                        if (!art || !art.src || isGenericLogoUrl(String(art.src))) continue;
                         var src = String(art.src);
-                        if (src.indexOf('http') !== 0) continue;
                         var sizeMatch = String(art.sizes || '').match(/(\d+)\s*x\s*(\d+)/i);
                         var area = sizeMatch ? (parseInt(sizeMatch[1], 10) * parseInt(sizeMatch[2], 10)) : 250000;
-                        // Prefer crisp ~512px artwork without grabbing unnecessarily huge 4K posters
                         var score = (area <= 1024 * 1024) ? area : (1024 * 1024 - 1);
                         if (score >= bestScore) {
                             bestScore = score;
@@ -337,14 +359,25 @@ object UrlUtils {
                         }
                     }
                 }
-                if (!artworkUrl) {
-                    var og = document.querySelector('meta[property="og:image"], meta[name="twitter:image"]');
-                    if (og && og.content && og.content.indexOf('http') === 0) artworkUrl = og.content;
+
+                // 2) Active YouTube Music DOM player artwork (crisp square album art from lh3.googleusercontent.com / ytimg)
+                if (!artworkUrl && isYtMusic) {
+                    var imgs = document.querySelectorAll('ytmusic-player-bar img.image, ytmusic-player-bar img, #song-image img, ytmusic-player #thumbnail img, #thumbnail img');
+                    var bestW = 0;
+                    for (var j = 0; j < imgs.length; j++) {
+                        var im = imgs[j];
+                        var isrc = im && (im.currentSrc || im.src || '');
+                        if (!isrc || isGenericLogoUrl(isrc)) continue;
+                        var w = im.naturalWidth || im.width || 0;
+                        if (w >= 48 && w >= bestW) {
+                            bestW = w;
+                            artworkUrl = isrc;
+                        }
+                    }
                 }
-                if (!artworkUrl && v && v.poster && v.poster.indexOf('http') === 0) {
-                    artworkUrl = v.poster;
-                }
-                if (!artworkUrl && /youtube\.com|youtu\.be/i.test(location.hostname)) {
+
+                // 3) Direct YouTube video thumbnail derived from active video ID
+                if (!artworkUrl && isYouTube) {
                     var vid = '';
                     try {
                         var params = new URLSearchParams(location.search || '');
@@ -352,8 +385,30 @@ object UrlUtils {
                         if (!vid && location.pathname.indexOf('/shorts/') === 0) {
                             vid = location.pathname.split('/')[2] || '';
                         }
+                        if (!vid && isYtMusic) {
+                            var aLink = document.querySelector('ytmusic-player-bar a[href*="watch?v="]');
+                            if (aLink && aLink.href) {
+                                var lp = new URL(aLink.href, location.origin).searchParams;
+                                vid = lp.get('v') || '';
+                            }
+                        }
                     } catch (e) {}
                     if (vid) artworkUrl = 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg';
+                }
+
+                // 4) Upgrade small Google album art thumbnails (e.g. w60-h60 -> w544-h544) for razor-sharp lock screen art
+                if (artworkUrl && /googleusercontent\.com/i.test(artworkUrl)) {
+                    artworkUrl = artworkUrl.replace(/=w\d+-h\d+[^&]*/i, '=w544-h544-l90-rj');
+                }
+
+                // 5) Non-YouTube fallback: og:image (never use YouTube Music's static logo banner)
+                if (!artworkUrl && !isYtMusic) {
+                    var og = document.querySelector('meta[property="og:image"], meta[name="twitter:image"]');
+                    if (og && og.content && !isGenericLogoUrl(og.content)) artworkUrl = og.content;
+                }
+
+                if (!artworkUrl && v && v.poster && !isGenericLogoUrl(v.poster)) {
+                    artworkUrl = v.poster;
                 }
             } catch (e) {}
 
