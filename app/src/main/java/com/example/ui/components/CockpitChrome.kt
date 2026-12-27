@@ -284,7 +284,7 @@ fun KrypticBrandLockup(
         ParkPlayBrandIcon(size = symbolSize)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "Kryptic",
+                text = "Kryptic ",
                 fontFamily = NunitoSansFontFamily,
                 fontWeight = FontWeight.ExtraBold,
                 fontSize = fontSize,
@@ -293,7 +293,7 @@ fun KrypticBrandLockup(
                 maxLines = 1
             )
             Text(
-                text = "Play",
+                text = "CarPlay",
                 fontFamily = NunitoSansFontFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = fontSize,

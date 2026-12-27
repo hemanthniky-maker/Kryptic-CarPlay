@@ -132,7 +132,20 @@ class ParkPlayViewModel(
     }
 
     fun navigateTo(destination: AppDestination) {
+        if (destination == AppDestination.HOME && _browserState.value.hasStartedSession) {
+            closeBrowserTabSession()
+        }
         _currentDestination.value = destination
+    }
+
+    private fun closeBrowserTabSession() {
+        val currentAspect = _browserState.value.videoAspectMode
+        val defaultDesktop = settings.value.desktopModeDefault
+        _browserState.value = BrowserUiState(
+            isDesktopMode = defaultDesktop,
+            videoAspectMode = currentAspect,
+            hasStartedSession = false
+        )
     }
 
     fun openUrlInBrowser(rawInput: String) {

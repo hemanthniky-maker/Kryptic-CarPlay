@@ -371,7 +371,7 @@ private fun ParkPlayRoot(
                         )
                     }
 
-                    // Content viewport — keeps BrowserScreen mounted once started so video audio/session stays live
+                    // Content viewport — unmounts BrowserScreen when returning Home inside the app for a clean-slate session; stays mounted when locking the phone screen
                     Box(
                         modifier = Modifier
                             .weight(1f)

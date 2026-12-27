@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "KrypticPlay"
+rootProject.name = "Kryptic CarPlay"
 
 include(":app")

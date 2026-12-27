@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -23,6 +26,9 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -110,7 +116,11 @@ import com.example.ui.theme.ConsoleSurface
 import com.example.ui.theme.ConsoleSurfaceHigh
 import com.example.ui.theme.ObsidianBase
 import com.example.ui.theme.TealPrimary
+import com.example.service.MediaControlCallback
+import com.example.service.MediaPlaybackBridge
 import com.example.util.AdBlocker
+import com.example.util.BackgroundAudioKeepAlive
+import com.example.util.BackgroundAwareWebView
 import com.example.util.CarKeyboardFieldKind
 import com.example.util.CarKeyboardState
 import com.example.util.CarKeyboardTarget
@@ -194,10 +204,16 @@ fun BrowserScreen(
     var showFloatingMenu by remember { mutableStateOf(false) }
     val pendingClearHistory = remember { AtomicBoolean(false) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val latestCurrentUrl by rememberUpdatedState(state.currentUrl)
+    val latestPageTitle by rememberUpdatedState(state.pageTitle)
+    var requestedNotifPermission by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { /* Playback continues normally whether notification permission is granted or denied */ }
 
     // Retain single WebView instance across recompositions & tab switches
     val webView = remember {
-        WebView(context).apply {
+        BackgroundAwareWebView(context).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -242,7 +258,7 @@ fun BrowserScreen(
     latestBlockRedirects.set(settings.blockExternalRedirects)
     latestAdShieldEnabled.set(settings.adBlockerEnabled)
 
-    // Register Brave-style document-start json-prune scriptlet on YouTube BEFORE inline scripts execute
+    // Register Brave-style document-start json-prune scriptlet on YouTube & YouTube Music
     DisposableEffect(webView, settings.adBlockerEnabled) {
         var handler: ScriptHandler? = null
         if (settings.adBlockerEnabled &&
@@ -252,13 +268,45 @@ fun BrowserScreen(
                 handler = WebViewCompat.addDocumentStartJavaScript(
                     webView,
                     AdBlocker.buildDocumentStartYouTubeScript(),
-                    setOf("https://*.youtube.com", "https://youtube.com", "https://m.youtube.com")
+                    setOf(
+                        "https://*.youtube.com",
+                        "https://youtube.com",
+                        "https://m.youtube.com",
+                        "https://music.youtube.com"
+                    )
                 )
             }
         }
         onDispose {
             runCatching { handler?.remove() }
         }
+    }
+
+    // Keep YouTube & YouTube Music Page Visibility active so phone lock-screen doesn't auto-pause audio
+    DisposableEffect(webView) {
+        var visibilityHandler: ScriptHandler? = null
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+            runCatching {
+                visibilityHandler = WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    BackgroundAudioKeepAlive.buildVisibilityKeepAliveScript(),
+                    setOf(
+                        "https://*.youtube.com",
+                        "https://youtube.com",
+                        "https://m.youtube.com",
+                        "https://music.youtube.com"
+                    )
+                )
+            }
+        }
+        onDispose {
+            runCatching { visibilityHandler?.remove() }
+        }
+    }
+
+    // Only keep WebView window visibility forced VISIBLE for YouTube / YouTube Music
+    LaunchedEffect(webView, state.currentUrl) {
+        webView.keepAudioAliveInBackground = BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(state.currentUrl)
     }
 
     // Configure WebView clients & SPA Google Sign-In input bridge
@@ -354,6 +402,9 @@ fun BrowserScreen(
                     }
                 }
                 view?.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
+                if (BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(url)) {
+                    view?.evaluateJavascript(BackgroundAudioKeepAlive.buildVisibilityKeepAliveScript(), null)
+                }
                 if (latestAdShieldEnabled.get()) {
                     view?.evaluateJavascript(AdBlocker.buildCosmeticAndSkipScript(), null)
                 }
@@ -376,6 +427,9 @@ fun BrowserScreen(
                         view.clearHistory()
                     }
                     view.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
+                    if (BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(url)) {
+                        view.evaluateJavascript(BackgroundAudioKeepAlive.buildVisibilityKeepAliveScript(), null)
+                    }
                     if (latestAdShieldEnabled.get()) {
                         view.evaluateJavascript(AdBlocker.buildCosmeticAndSkipScript(), null)
                     } else {
@@ -505,12 +559,46 @@ fun BrowserScreen(
             webView.loadUrl(state.currentUrl)
         }
 
+        MediaPlaybackBridge.callback = object : MediaControlCallback {
+            override fun onPlayPauseFromNotification() {
+                mainHandler.post {
+                    webView.evaluateJavascript(UrlUtils.buildPlayPauseScript()) {
+                        pollMediaState(webView) { media ->
+                            onVideoPlayerStateUpdated(media)
+                            if (media.hasActiveVideo) {
+                                val title = media.videoTitle.ifBlank { latestPageTitle }
+                                val host = UrlUtils.extractHost(latestCurrentUrl)
+                                MediaPlaybackBridge.startOrUpdate(context, title, host, media.isPlaying)
+                            }
+                        }
+                    }
+                }
+            }
+
+            override fun onStopFromNotification() {
+                mainHandler.post {
+                    webView.evaluateJavascript(
+                        "(function(){document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});})();",
+                        null
+                    )
+                }
+            }
+        }
+
         onDispose {
+            MediaPlaybackBridge.callback = null
+            MediaPlaybackBridge.stop(context)
             // Do NOT destroy WebView on minor recomposition; clean up only when truly leaving composition
             webView.removeJavascriptInterface(WebInputBridge.JS_INTERFACE_NAME)
+            webView.webViewClient = WebViewClient()
+            webView.webChromeClient = null
             customViewCallback?.onCustomViewHidden()
             customVideoView = null
+            webView.keepAudioAliveInBackground = false
+            webView.onPause()
             webView.stopLoading()
+            webView.loadUrl("about:blank")
+            webView.clearHistory()
             webView.destroy()
         }
     }
@@ -619,6 +707,38 @@ fun BrowserScreen(
                 pollMediaState(webView, onVideoPlayerStateUpdated)
                 delay(450L)
             }
+        }
+    }
+
+    // Keep foreground MediaSession notification synced for phone lock-screen audio on YouTube / YouTube Music
+    LaunchedEffect(webView, state.currentUrl) {
+        if (!BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(state.currentUrl)) {
+            MediaPlaybackBridge.stop(context)
+            return@LaunchedEffect
+        }
+        while (true) {
+            pollMediaState(webView) { media ->
+                val activeTitle = media.videoTitle.ifBlank { latestPageTitle }
+                val host = UrlUtils.extractHost(latestCurrentUrl)
+                if (media.hasActiveVideo && media.isPlaying) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !requestedNotifPermission &&
+                        ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestedNotifPermission = true
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    MediaPlaybackBridge.startOrUpdate(context, activeTitle, host, isPlaying = true)
+                } else if (MediaPlaybackBridge.isServiceRunning && media.hasActiveVideo && !media.isPlaying) {
+                    MediaPlaybackBridge.startOrUpdate(context, activeTitle, host, isPlaying = false)
+                } else if (MediaPlaybackBridge.isServiceRunning && !media.hasActiveVideo) {
+                    MediaPlaybackBridge.stop(context)
+                }
+            }
+            delay(2500L)
         }
     }
 

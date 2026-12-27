@@ -1,18 +1,41 @@
 package com.example.util
 
+import android.content.Context
 import android.net.Uri
 import android.webkit.WebResourceResponse
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Lightweight, Brave-inspired request blocker and YouTube ad-defuser for WebView.
- * Runs network checks in O(1) host-suffix lookup without blocking video stream segments
- * (googlevideo.com) or main player API requests.
+ * Auto-updating host blocker and Brave-inspired YouTube / YouTube Music ad-defuser for WebView.
+ * Ships a fast built-in baseline and refreshes Peter Lowe + AdAway host lists into app storage
+ * once every 24 hours in the background without blocking app startup or video playback.
  */
 object AdBlocker {
 
-    private val blockedHosts = setOf(
+    private const val CACHE_FILE_NAME = "adblock_hosts_v1.txt"
+    private const val PREFS_NAME = "kryptic_adblock_prefs"
+    private const val KEY_LAST_UPDATE_MS = "last_update_ms"
+    private const val REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1000L
+    private const val MAX_DYNAMIC_HOSTS = 60_000
+
+    private val FILTER_LIST_URLS = listOf(
+        "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
+        "https://adaway.org/hosts.txt"
+    )
+
+    private val isRefreshing = AtomicBoolean(false)
+
+    @Volatile
+    private var dynamicBlockedHosts: Set<String> = emptySet()
+
+    private val builtInBlockedHosts = setOf(
         "doubleclick.net",
         "ad.doubleclick.net",
         "static.doubleclick.net",
@@ -48,7 +71,13 @@ object AdBlocker {
         "adsafeprotected.com",
         "popads.net",
         "popcash.net",
-        "propellerads.com"
+        "propellerads.com",
+        "amazon-adsystem.com",
+        "app-measurement.com",
+        "admob.com",
+        "inmobi.com",
+        "unityads.unity3d.com",
+        "applovin.com"
     )
 
     private val blockedYouTubePaths = listOf(
@@ -56,17 +85,144 @@ object AdBlocker {
         "/pagead/",
         "/ptracking",
         "/get_midroll_info",
-        "/pcs/activeview"
+        "/pcs/activeview",
+        "/youtubei/v1/att/get"
     )
+
+    /**
+     * Loads cached hosts immediately and refreshes filter lists in the background if stale (>24h).
+     */
+    suspend fun initializeAndRefreshInBackground(context: Context) {
+        val appCtx = context.applicationContext
+        withContext(Dispatchers.IO) {
+            loadCachedHosts(appCtx)
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val lastUpdate = prefs.getLong(KEY_LAST_UPDATE_MS, 0L)
+            val ageMs = System.currentTimeMillis() - lastUpdate
+            if (dynamicBlockedHosts.isEmpty() || ageMs > REFRESH_INTERVAL_MS) {
+                refreshFilterLists(appCtx, prefs)
+            }
+        }
+    }
+
+    private fun loadCachedHosts(context: Context) {
+        runCatching {
+            val file = File(context.filesDir, CACHE_FILE_NAME)
+            if (!file.exists()) return
+            val parsed = HashSet<String>(minOf(MAX_DYNAMIC_HOSTS, 16_384))
+            file.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    val host = line.trim()
+                    if (host.isNotEmpty() && host.contains('.')) {
+                        parsed.add(host)
+                        if (parsed.size >= MAX_DYNAMIC_HOSTS) break
+                    }
+                }
+            }
+            if (parsed.isNotEmpty()) {
+                dynamicBlockedHosts = parsed
+            }
+        }
+    }
+
+    private fun refreshFilterLists(
+        context: Context,
+        prefs: android.content.SharedPreferences
+    ) {
+        if (!isRefreshing.compareAndSet(false, true)) return
+        try {
+            val collected = HashSet<String>(16_384)
+            for (listUrl in FILTER_LIST_URLS) {
+                if (collected.size >= MAX_DYNAMIC_HOSTS) break
+                fetchHostsFromUrl(listUrl, collected)
+            }
+            if (collected.size >= 500) {
+                val targetFile = File(context.filesDir, CACHE_FILE_NAME)
+                val tempFile = File(context.filesDir, "$CACHE_FILE_NAME.tmp")
+                tempFile.bufferedWriter().use { writer ->
+                    for (host in collected) {
+                        writer.write(host)
+                        writer.newLine()
+                    }
+                }
+                if (tempFile.renameTo(targetFile)) {
+                    dynamicBlockedHosts = collected
+                    prefs.edit().putLong(KEY_LAST_UPDATE_MS, System.currentTimeMillis()).apply()
+                } else {
+                    tempFile.delete()
+                }
+            }
+        } catch (_: Exception) {
+            // Stay safely on cached / built-in hosts when offline
+        } finally {
+            isRefreshing.set(false)
+        }
+    }
+
+    private fun fetchHostsFromUrl(listUrl: String, out: MutableSet<String>) {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL(listUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 12_000
+                requestMethod = "GET"
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "KrypticCarPlay-Shield/1.0")
+            }
+            if (conn.responseCode !in 200..299) return
+            conn.inputStream.bufferedReader().useLines { lines ->
+                for (raw in lines) {
+                    if (out.size >= MAX_DYNAMIC_HOSTS) break
+                    val line = raw.substringBefore('#').trim()
+                    if (line.isEmpty()) continue
+                    val parts = line.split(Regex("\\s+"))
+                    val candidate = when {
+                        parts.size >= 2 && (parts[0] == "0.0.0.0" || parts[0] == "127.0.0.1") -> parts[1]
+                        parts.size == 1 -> parts[0]
+                        else -> continue
+                    }.lowercase(Locale.ROOT)
+                    if (isValidBlockedHost(candidate)) {
+                        out.add(candidate)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Skip unreachable list source cleanly
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun isValidBlockedHost(host: String): Boolean {
+        if (host.length < 4 || host.length > 253) return false
+        if (!host.contains('.') || host == "localhost") return false
+        // Never block core video/playback/CDN/auth domains
+        if (host == "youtube.com" || host.endsWith(".youtube.com") ||
+            host == "googlevideo.com" || host.endsWith(".googlevideo.com") ||
+            host == "ytimg.com" || host.endsWith(".ytimg.com") ||
+            host == "ggpht.com" || host.endsWith(".ggpht.com") ||
+            host == "gstatic.com" || host.endsWith(".gstatic.com") ||
+            host == "googleusercontent.com" || host.endsWith(".googleusercontent.com") ||
+            host == "accounts.google.com" || host == "google.com" ||
+            host == "netflix.com" || host.endsWith(".netflix.com") ||
+            host == "nflxvideo.net" || host.endsWith(".nflxvideo.net") ||
+            host == "hotstar.com" || host.endsWith(".hotstar.com") ||
+            host == "primevideo.com" || host.endsWith(".primevideo.com") ||
+            host == "tv.apple.com"
+        ) {
+            return false
+        }
+        return host.all { it.isLetterOrDigit() || it == '.' || it == '-' }
+    }
+
+    fun loadedDynamicRuleCount(): Int = dynamicBlockedHosts.size
 
     fun shouldBlock(url: String): Boolean {
         val parsed = runCatching { Uri.parse(url) }.getOrNull() ?: return false
         val host = parsed.host?.lowercase(Locale.ROOT) ?: return false
 
-        // Match exact host or parent domain suffix
         if (isHostBlocked(host)) return true
 
-        // YouTube-specific ad/tracking endpoints (never touch videoplayback, generate_204, or player API)
         if (host.contains("youtube.com") || host.contains("youtu.be") || host.contains("youtube-nocookie.com")) {
             val path = parsed.path?.lowercase(Locale.ROOT) ?: ""
             if (blockedYouTubePaths.any { path.startsWith(it) }) return true
@@ -76,7 +232,6 @@ object AdBlocker {
             }
         }
 
-        // General ad path heuristics for third-party web pages
         val lowerPath = parsed.path?.lowercase(Locale.ROOT) ?: ""
         if (host.contains("google.") && (lowerPath.startsWith("/pagead/") || lowerPath.startsWith("/aclk"))) {
             return true
@@ -86,11 +241,12 @@ object AdBlocker {
     }
 
     private fun isHostBlocked(host: String): Boolean {
-        if (blockedHosts.contains(host)) return true
+        val dynamic = dynamicBlockedHosts
+        if (builtInBlockedHosts.contains(host) || dynamic.contains(host)) return true
         var dotIndex = host.indexOf('.')
         while (dotIndex != -1 && dotIndex + 1 < host.length) {
             val parent = host.substring(dotIndex + 1)
-            if (blockedHosts.contains(parent)) return true
+            if (builtInBlockedHosts.contains(parent) || dynamic.contains(parent)) return true
             dotIndex = host.indexOf('.', dotIndex + 1)
         }
         return false
@@ -130,9 +286,7 @@ object AdBlocker {
 
     /**
      * Lightweight, Brave-inspired document-start scriptlet (`ytInitialPlayerResponse` property trap
-     * plus targeted `/youtubei/v1/player` and `/next` JSON pruning) injected via
-     * WebViewCompat.addDocumentStartJavaScript. Avoids blanket JSON.parse / text / XHR re-serialization
-     * so first-video startup stays fast on mobile SoCs like Snapdragon 695.
+     * plus targeted `/youtubei/v1/player` and `/next` JSON pruning) for YouTube & YouTube Music.
      */
     fun buildDocumentStartYouTubeScript(): String {
         return """
@@ -148,6 +302,10 @@ object AdBlocker {
                         if ('adSlots' in obj) obj.adSlots = [];
                         if ('adBreakHeartbeatParams' in obj) delete obj.adBreakHeartbeatParams;
                         if ('adBreakParams' in obj) delete obj.adBreakParams;
+                        if ('masthead' in obj) delete obj.masthead;
+                        if (obj.playbackTracking && obj.playbackTracking.ptrackingUrl) {
+                            delete obj.playbackTracking.ptrackingUrl;
+                        }
                         if (obj.videoDetails && obj.adParams) delete obj.adParams;
                         if (obj.playerResponse && typeof obj.playerResponse === 'object') {
                             pruneAdKeys(obj.playerResponse, depth + 1);
@@ -156,7 +314,6 @@ object AdBlocker {
                     return obj;
                 }
 
-                // 1) Trap ytInitialPlayerResponse BEFORE inline <script> writes it (zero parse overhead)
                 try {
                     var _ytResp = window.ytInitialPlayerResponse;
                     if (_ytResp) pruneAdKeys(_ytResp, 0);
@@ -167,13 +324,24 @@ object AdBlocker {
                     });
                 } catch (e) {}
 
-                // 2) Targeted fetch Response.prototype.json hook ONLY for player/next endpoints
+                try {
+                    var _ytData = window.ytInitialData;
+                    if (_ytData) pruneAdKeys(_ytData, 0);
+                    Object.defineProperty(window, 'ytInitialData', {
+                        configurable: true,
+                        get: function() { return _ytData; },
+                        set: function(val) { _ytData = pruneAdKeys(val, 0); }
+                    });
+                } catch (e) {}
+
                 try {
                     if (typeof Response !== 'undefined' && Response.prototype && Response.prototype.json) {
                         var origJson = Response.prototype.json;
                         Response.prototype.json = function() {
                             var respUrl = (this && this.url) ? String(this.url) : '';
-                            if (respUrl.indexOf('/youtubei/v1/player') !== -1 || respUrl.indexOf('/youtubei/v1/next') !== -1) {
+                            if (respUrl.indexOf('/youtubei/v1/player') !== -1 ||
+                                respUrl.indexOf('/youtubei/v1/next') !== -1 ||
+                                respUrl.indexOf('/youtubei/v1/browse') !== -1) {
                                 return origJson.apply(this, arguments).then(function(data) {
                                     return pruneAdKeys(data, 0);
                                 });
@@ -187,9 +355,8 @@ object AdBlocker {
     }
 
     /**
-     * Injects cosmetic ad-hiding CSS on all sites, strips YouTube pre-roll/mid-roll ad payloads
-     * directly from JSON responses (preventing 5-6s ad-load waits), and runs a lightweight debounced
-     * fallback skip/fast-forward handler for any remaining server-side ad slots.
+     * Injects cosmetic ad-hiding CSS on all sites, strips YouTube / YouTube Music ad payloads,
+     * and runs a lightweight debounced fallback skip/fast-forward handler for server-side ad slots.
      */
     fun buildCosmeticAndSkipScript(): String {
         return """
@@ -199,7 +366,6 @@ object AdBlocker {
                     var style = document.createElement('style');
                     style.id = styleId;
                     style.textContent = [
-                        /* YouTube feed, banner, companion, and overlay ads */
                         'ytd-ad-slot-renderer,',
                         'ytd-in-feed-ad-layout-renderer,',
                         'ytd-banner-promo-renderer,',
@@ -217,6 +383,7 @@ object AdBlocker {
                         'ytm-mealbar-promo-renderer,',
                         'ytd-mealbar-promo-renderer,',
                         'ytd-enforcement-message-view-model,',
+                        'ytmusic-mealbar-promo-renderer,',
                         'tp-yt-iron-overlay-backdrop,',
                         '.ytp-ad-overlay-container,',
                         '.ytp-ad-image-overlay,',
@@ -227,7 +394,6 @@ object AdBlocker {
                         '#masthead-ad,',
                         '#player-ads,',
                         'ad-slot-renderer,',
-                        /* Common third-party web ad containers */
                         'ins.adsbygoogle,',
                         'iframe[src*="doubleclick.net"],',
                         'iframe[src*="googlesyndication.com"],',
@@ -244,7 +410,6 @@ object AdBlocker {
                 if (window.__parkPlayShieldActive) return 'ALREADY_ACTIVE';
                 window.__parkPlayShieldActive = true;
 
-                // 1) Fallback ad-key stripper when document-start scriptlet is unavailable on older WebViews
                 if (!window.__krypticDocStartActive) {
                     function stripAdKeys(obj) {
                         if (!obj || typeof obj !== 'object') return obj;
@@ -253,6 +418,7 @@ object AdBlocker {
                             if ('playerAds' in obj) obj.playerAds = [];
                             if ('adSlots' in obj) obj.adSlots = [];
                             if ('adBreakHeartbeatParams' in obj) delete obj.adBreakHeartbeatParams;
+                            if ('adBreakParams' in obj) delete obj.adBreakParams;
                             if (obj.playerResponse && typeof obj.playerResponse === 'object') {
                                 stripAdKeys(obj.playerResponse);
                             }
@@ -267,14 +433,6 @@ object AdBlocker {
                         if (window.ytInitialPlayerResponse) {
                             stripAdKeys(window.ytInitialPlayerResponse);
                         }
-                        var origParse = JSON.parse;
-                        JSON.parse = function() {
-                            var res = origParse.apply(this, arguments);
-                            if (res && typeof res === 'object' && ('adPlacements' in res || 'playerAds' in res || 'adSlots' in res)) {
-                                stripAdKeys(res);
-                            }
-                            return res;
-                        };
                         if (typeof Response !== 'undefined' && Response.prototype && Response.prototype.json) {
                             var origJson = Response.prototype.json;
                             Response.prototype.json = function() {
@@ -286,7 +444,6 @@ object AdBlocker {
                     } catch (e) {}
                 }
 
-                // 2) Lightweight debounced fallback skipper for any server-side ad slots
                 var savedMuted = null;
                 var savedRate = null;
                 var pending = false;
@@ -349,7 +506,6 @@ object AdBlocker {
                     setTimeout(handleYouTubeAds, 120);
                 }
 
-                // Target #movie_player once mounted instead of thrashing document.documentElement on every class tick
                 var playerObserver = null;
                 function attachPlayerObserver() {
                     var player = document.getElementById('movie_player');
@@ -371,9 +527,6 @@ object AdBlocker {
         """.trimIndent()
     }
 
-    /**
-     * Removes the cosmetic CSS if the user turns Shields OFF for the current session.
-     */
     fun buildRemoveShieldCssScript(): String {
         return """
             (function() {
