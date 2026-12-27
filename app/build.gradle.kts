@@ -14,7 +14,7 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.krypticplay.brmxqt"
-    minSdk = 24
+    minSdk = 26
     targetSdk = 37
     versionCode = 1
     versionName = "1.0"
@@ -110,7 +110,8 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.ui)
   implementation(libs.nextlib.media3ext)
-  implementation(libs.androidx.webkit)
+  // implementation(libs.androidx.webkit)
+  implementation(libs.geckoview.arm64)
   implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)

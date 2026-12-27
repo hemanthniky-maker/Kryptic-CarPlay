@@ -1,34 +1,17 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
-import android.webkit.CookieManager
-import android.webkit.PermissionRequest
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
-import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -76,12 +59,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -89,19 +70,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.browser.GeckoBridgeController
+import com.example.browser.GeckoRuntimeHolder
 import com.example.data.AppSettings
 import com.example.data.BookmarkEntity
+import com.example.service.MediaControlCallback
+import com.example.service.MediaPlaybackBridge
 import com.example.ui.components.BrowserFloatingMenuOverlay
 import com.example.ui.components.CarTouchKeyboard
 import com.example.ui.components.CarVideoPlayerHud
@@ -116,26 +101,29 @@ import com.example.ui.theme.ConsoleSurface
 import com.example.ui.theme.ConsoleSurfaceHigh
 import com.example.ui.theme.ObsidianBase
 import com.example.ui.theme.TealPrimary
-import com.example.service.MediaControlCallback
-import com.example.service.MediaPlaybackBridge
-import com.example.util.AdBlocker
 import com.example.util.BackgroundAudioKeepAlive
-import com.example.util.BackgroundAwareWebView
 import com.example.util.CarKeyboardFieldKind
 import com.example.util.CarKeyboardState
 import com.example.util.CarKeyboardTarget
-import com.example.util.KrypticKeyboardJsBridge
 import com.example.util.PlaybackHandoffCoordinator
 import com.example.util.UrlUtils
 import com.example.util.VideoAspectMode
-import com.example.util.WebInputBridge
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.SharedFlow
-import org.json.JSONObject
-import org.json.JSONTokener
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.MediaSession
+import org.mozilla.geckoview.WebRequestError
 import java.util.concurrent.atomic.AtomicBoolean
 
-@SuppressLint("SetJavaScriptEnabled")
+private class GeckoSessionHolder(
+    val view: GeckoView,
+    val session: GeckoSession
+)
+
 @Composable
 fun BrowserScreen(
     isVisible: Boolean,
@@ -194,15 +182,18 @@ fun BrowserScreen(
         }
     }
 
-    // Hold custom HTML5 fullscreen video view + callback
-    var customVideoView by remember { mutableStateOf<View?>(null) }
-    var customViewCallback by remember { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    // Track fullscreen UI state
     var showFullscreenPill by remember { mutableStateOf(true) }
     var showNativeAspectPicker by remember { mutableStateOf(false) }
-    var nativeFsWidth by remember { mutableIntStateOf(0) }
-    var nativeFsHeight by remember { mutableIntStateOf(0) }
     val latestAspectMode by rememberUpdatedState(state.videoAspectMode)
     val latestIsExternalDisplay by rememberUpdatedState(isExternalCarDisplay)
+    val latestBlockRedirects = remember { AtomicBoolean(settings.blockExternalRedirects) }
+    latestBlockRedirects.set(settings.blockExternalRedirects)
+
+    // Keep native GeckoView ad blocker synced with persisted setting
+    LaunchedEffect(settings.adBlockerEnabled) {
+        GeckoRuntimeHolder.setAdBlockerEnabled(settings.adBlockerEnabled)
+    }
 
     // Transient built-in Car Touch Keyboard & floating menu state
     var carKeyboardState by remember { mutableStateOf(CarKeyboardState()) }
@@ -211,368 +202,334 @@ fun BrowserScreen(
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val latestCurrentUrl by rememberUpdatedState(state.currentUrl)
     val latestPageTitle by rememberUpdatedState(state.pageTitle)
+    val latestOnAdBlocked by rememberUpdatedState(onAdBlocked)
+    val activeUrlRef = remember { java.util.concurrent.atomic.AtomicReference(state.currentUrl) }
+    val activeTitleRef = remember { java.util.concurrent.atomic.AtomicReference(state.pageTitle) }
+    val canGoBackRef = remember { AtomicBoolean(false) }
+    val canGoForwardRef = remember { AtomicBoolean(false) }
+    var historyListRef by remember { mutableStateOf<GeckoSession.HistoryDelegate.HistoryList?>(null) }
+    var activeGeckoMediaSession by remember { mutableStateOf<MediaSession?>(null) }
+
     var requestedNotifPermission by remember { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { /* Playback continues normally whether notification permission is granted or denied */ }
 
-    // Retain single WebView instance across recompositions & tab switches
-    val webView = remember {
-        BackgroundAwareWebView(context).apply {
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            setBackgroundColor(android.graphics.Color.parseColor("#0A0B0E"))
-            isFocusable = true
-            isFocusableInTouchMode = true
+    // Lazily initialize GeckoView + GeckoSession safely (handles non-native JVM unit tests gracefully)
+    val holder = remember {
+        runCatching {
+            val runtime = GeckoRuntimeHolder.getOrCreate(context)
+            GeckoRuntimeHolder.setAdBlockerEnabled(settings.adBlockerEnabled)
 
-            this.settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                mediaPlaybackRequiresUserGesture = false
-                loadWithOverviewMode = state.isDesktopMode
-                useWideViewPort = state.isDesktopMode
-                builtInZoomControls = true
-                displayZoomControls = false
-                setSupportZoom(true)
-                javaScriptCanOpenWindowsAutomatically = false
-                setSupportMultipleWindows(true)
-                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                allowFileAccess = false
-                allowContentAccess = false
-                cacheMode = WebSettings.LOAD_DEFAULT
-                userAgentString = if (state.isDesktopMode) {
-                    UrlUtils.DESKTOP_USER_AGENT
-                } else {
-                    UrlUtils.MOBILE_USER_AGENT
-                }
-            }
-
-            val webViewRef = this
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                runCatching {
-                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
-                }
-            }
-            CookieManager.getInstance().apply {
-                setAcceptCookie(true)
-                setAcceptThirdPartyCookies(webViewRef, true)
-            }
-        }
-    }
-
-    // Keep latest settings accessible safely from WebViewClient threads
-    val latestBlockRedirects = remember { AtomicBoolean(settings.blockExternalRedirects) }
-    val latestAdShieldEnabled = remember { AtomicBoolean(settings.adBlockerEnabled) }
-    latestBlockRedirects.set(settings.blockExternalRedirects)
-    latestAdShieldEnabled.set(settings.adBlockerEnabled)
-
-    // Register Brave-style document-start json-prune scriptlet on YouTube & YouTube Music
-    DisposableEffect(webView, settings.adBlockerEnabled) {
-        var handler: ScriptHandler? = null
-        if (settings.adBlockerEnabled &&
-            WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
-        ) {
-            runCatching {
-                handler = WebViewCompat.addDocumentStartJavaScript(
-                    webView,
-                    AdBlocker.buildDocumentStartYouTubeScript(),
-                    setOf(
-                        "https://*.youtube.com",
-                        "https://youtube.com",
-                        "https://m.youtube.com",
-                        "https://music.youtube.com"
-                    )
+            val sessionSettings = GeckoSessionSettings.Builder()
+                .usePrivateMode(false)
+                .userAgentMode(
+                    if (state.isDesktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
+                    else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
                 )
-            }
-        }
-        onDispose {
-            runCatching { handler?.remove() }
-        }
-    }
-
-    // Keep YouTube & YouTube Music Page Visibility active so phone lock-screen doesn't auto-pause audio
-    DisposableEffect(webView) {
-        var visibilityHandler: ScriptHandler? = null
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-            runCatching {
-                visibilityHandler = WebViewCompat.addDocumentStartJavaScript(
-                    webView,
-                    BackgroundAudioKeepAlive.buildVisibilityKeepAliveScript(),
-                    setOf(
-                        "https://*.youtube.com",
-                        "https://youtube.com",
-                        "https://m.youtube.com",
-                        "https://music.youtube.com"
-                    )
+                .viewportMode(
+                    if (state.isDesktopMode) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                    else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
                 )
+                .build()
+
+            val session = GeckoSession(sessionSettings)
+            session.open(runtime)
+            session.setActive(true)
+
+            val view = GeckoView(context).apply {
+                layoutParams = ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(android.graphics.Color.parseColor("#0A0B0E"))
+                isFocusable = true
+                isFocusableInTouchMode = true
+                setSession(session)
             }
-        }
-        onDispose {
-            runCatching { visibilityHandler?.remove() }
-        }
+            GeckoSessionHolder(view, session)
+        }.getOrNull()
     }
 
-    // Only keep WebView window visibility forced VISIBLE for YouTube / YouTube Music
-    LaunchedEffect(webView, state.currentUrl) {
-        webView.keepAudioAliveInBackground = BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(state.currentUrl)
-    }
+    // Wire GeckoSession delegates & bridge event listeners
+    DisposableEffect(holder) {
+        if (holder == null) {
+            return@DisposableEffect onDispose { }
+        }
+        val session = holder.session
+        val geckoView = holder.view
 
-    // Configure WebView clients & SPA Google Sign-In input bridge
-    DisposableEffect(webView) {
-        val jsBridge = KrypticKeyboardJsBridge(
-            onInputFocused = { kind, currentVal ->
+        GeckoRuntimeHolder.eventListener = object : GeckoRuntimeHolder.BridgeEventListener {
+            override fun onInputFocused(kind: String, value: String) {
                 mainHandler.post {
-                    val shouldAutoShow = kind == CarKeyboardFieldKind.PASSWORD && latestIsExternalDisplay
+                    val fieldKind = CarKeyboardFieldKind.fromRaw(kind)
+                    val shouldAutoShow = fieldKind == CarKeyboardFieldKind.PASSWORD && latestIsExternalDisplay
                     if (carKeyboardState.isVisible && carKeyboardState.target == CarKeyboardTarget.WEB_INPUT) {
                         carKeyboardState = carKeyboardState.copy(
-                            fieldKind = kind,
+                            fieldKind = fieldKind,
                             isFieldAttached = true,
-                            currentText = currentVal
+                            currentText = value
                         )
                     } else if (shouldAutoShow) {
                         carKeyboardState = CarKeyboardState(
                             isVisible = true,
-                            fieldKind = kind,
+                            fieldKind = fieldKind,
                             isFieldAttached = true,
-                            currentText = currentVal,
+                            currentText = value,
                             isPasswordVisible = false,
                             target = CarKeyboardTarget.WEB_INPUT
                         )
                     }
-                    // Refresh Android InputConnection so SPA Email -> Password transitions re-bind cleanly
                     if (!carKeyboardState.isVisible) {
-                        requestSystemKeyboard(webView)
+                        requestSystemKeyboard(geckoView)
                     }
                 }
-            },
-            onInputTypeChanged = { kind, currentVal ->
+            }
+
+            override fun onInputTypeChanged(kind: String, value: String) {
                 mainHandler.post {
                     if (carKeyboardState.isVisible && carKeyboardState.target == CarKeyboardTarget.WEB_INPUT) {
                         carKeyboardState = carKeyboardState.copy(
-                            fieldKind = kind,
+                            fieldKind = CarKeyboardFieldKind.fromRaw(kind),
                             isFieldAttached = true,
-                            currentText = currentVal.ifEmpty { carKeyboardState.currentText }
+                            currentText = value.ifEmpty { carKeyboardState.currentText }
                         )
                     }
                 }
-            },
-            onSearchSubmitted = {
+            }
+
+            override fun onSearchSubmitted() {
                 mainHandler.post {
-                    hideSystemKeyboard(webView)
+                    hideSystemKeyboard(geckoView)
                     keyboardController?.hide()
-                    webView.clearFocus()
+                    geckoView.clearFocus()
                     if (carKeyboardState.isVisible) {
                         carKeyboardState = CarKeyboardState()
                     }
                 }
             }
-        )
-        webView.addJavascriptInterface(jsBridge, WebInputBridge.JS_INTERFACE_NAME)
+        }
 
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): WebResourceResponse? {
-                if (latestAdShieldEnabled.get()) {
-                    val reqUrl = request?.url?.toString()
-                    if (!reqUrl.isNullOrBlank() && request.isForMainFrame.not() && AdBlocker.shouldBlock(reqUrl)) {
-                        onAdBlocked()
-                        return AdBlocker.emptyResponse(reqUrl)
-                    }
-                }
-                return super.shouldInterceptRequest(view, request)
-            }
-
-            override fun shouldOverrideUrlLoading(
-                view: WebView?,
-                request: WebResourceRequest?
-            ): Boolean {
-                val url = request?.url?.toString() ?: return false
-                if (UrlUtils.isExternalAppRedirect(url)) {
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny> {
+                val uri = request.uri
+                if (UrlUtils.isExternalAppRedirect(uri)) {
                     if (latestBlockRedirects.get()) {
-                        onRedirectBlocked(blockedMsg)
+                        mainHandler.post { onRedirectBlocked(blockedMsg) }
                     }
-                    return true
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
-                return false
+                return GeckoResult.fromValue(AllowOrDeny.ALLOW)
             }
 
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                super.onPageStarted(view, url, favicon)
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean
+            ) {
                 if (!url.isNullOrBlank()) {
-                    onPageStarted(url)
+                    activeUrlRef.set(url)
                     if (!url.contains("accounts.google.com", ignoreCase = true) &&
                         carKeyboardState.target == CarKeyboardTarget.WEB_INPUT &&
                         carKeyboardState.fieldKind == CarKeyboardFieldKind.PASSWORD
                     ) {
                         carKeyboardState = CarKeyboardState()
                     }
-                }
-                view?.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
-                if (BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(url)) {
-                    view?.evaluateJavascript(BackgroundAudioKeepAlive.buildVisibilityKeepAliveScript(), null)
-                }
-            }
-
-            override fun onPageCommitVisible(view: WebView?, url: String?) {
-                super.onPageCommitVisible(view, url)
-                if (view != null && pendingClearHistory.get()) {
-                    view.clearHistory()
-                }
-                if (!url.isNullOrBlank()) {
-                    onPageCommitVisible(url)
-                }
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                if (view != null && !url.isNullOrBlank()) {
-                    if (pendingClearHistory.compareAndSet(true, false)) {
-                        view.clearHistory()
-                    }
-                    view.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
-                    if (BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(url)) {
-                        view.evaluateJavascript(BackgroundAudioKeepAlive.buildVisibilityKeepAliveScript(), null)
-                    }
-                    if (latestAdShieldEnabled.get()) {
-                        view.evaluateJavascript(AdBlocker.buildCosmeticAndSkipScript(), null)
-                    } else {
-                        view.evaluateJavascript(AdBlocker.buildRemoveShieldCssScript(), null)
-                    }
-                    onPageFinished(
-                        view.title ?: "",
-                        url,
-                        view.canGoBack(),
-                        view.canGoForward()
-                    )
-                }
-            }
-
-            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
-                super.doUpdateVisitedHistory(view, url, isReload)
-                view?.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
-                if (view != null && !url.isNullOrBlank() && UrlUtils.isSearchResultsUrl(url)) {
-                    mainHandler.post {
-                        view.evaluateJavascript(
-                            "if(document.activeElement&&document.activeElement.blur){document.activeElement.blur();}",
-                            null
-                        )
-                        hideSystemKeyboard(view)
-                        keyboardController?.hide()
-                        view.clearFocus()
-                        if (carKeyboardState.isVisible) {
-                            carKeyboardState = CarKeyboardState()
+                    if (UrlUtils.isSearchResultsUrl(url)) {
+                        mainHandler.post {
+                            GeckoBridgeController.blurActive()
+                            hideSystemKeyboard(geckoView)
+                            keyboardController?.hide()
+                            geckoView.clearFocus()
+                            if (carKeyboardState.isVisible) {
+                                carKeyboardState = CarKeyboardState()
+                            }
                         }
                     }
                 }
             }
 
-            override fun onReceivedError(
-                view: WebView?,
-                request: WebResourceRequest?,
-                error: WebResourceError?
-            ) {
-                super.onReceivedError(view, request, error)
-                if (request?.isForMainFrame == true) {
-                    onPageError(error?.description?.toString())
+            override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
+                canGoBackRef.set(canGoBack)
+                onNavigationStateChanged(canGoBack, canGoForwardRef.get())
+            }
+
+            override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
+                canGoForwardRef.set(canGoForward)
+                onNavigationStateChanged(canGoBackRef.get(), canGoForward)
+            }
+
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String
+            ): GeckoResult<GeckoSession>? {
+                // Keep navigation inside single browser tab (blocks popups and opens intentional links inline)
+                if (UrlUtils.isAllowedWebScheme(uri)) {
+                    session.loadUri(uri)
                 }
+                return null
+            }
+
+            override fun onLoadError(
+                session: GeckoSession,
+                uri: String?,
+                error: WebRequestError
+            ): GeckoResult<String>? {
+                if (error.code != WebRequestError.ERROR_UNKNOWN_PROTOCOL) {
+                    val msg = when (error.category) {
+                        WebRequestError.ERROR_CATEGORY_NETWORK -> "Network connection error. Check your internet."
+                        WebRequestError.ERROR_CATEGORY_SECURITY -> "Secure connection failed."
+                        else -> "Could not load page."
+                    }
+                    mainHandler.post { onPageError(msg) }
+                }
+                return null
             }
         }
 
-        webView.webChromeClient = object : WebChromeClient() {
-            private var lastReportedProgress = -1
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                if (newProgress == 100 || newProgress < lastReportedProgress || newProgress - lastReportedProgress >= 8) {
-                    lastReportedProgress = newProgress
-                    onProgressChanged(newProgress)
-                    if (view != null && (newProgress == 100 || newProgress <= 10)) {
-                        onNavigationStateChanged(view.canGoBack(), view.canGoForward())
+        var lastReportedProgress = -1
+        session.progressDelegate = object : GeckoSession.ProgressDelegate {
+            override fun onPageStart(session: GeckoSession, url: String) {
+                if (url.isNotBlank() && !url.equals("about:blank", ignoreCase = true)) {
+                    activeUrlRef.set(url)
+                    lastReportedProgress = -1
+                    mainHandler.post { onPageStarted(url) }
+                }
+            }
+
+            override fun onPageStop(session: GeckoSession, success: Boolean) {
+                val url = activeUrlRef.get().orEmpty()
+                if (url.isNotBlank() && !url.equals("about:blank", ignoreCase = true)) {
+                    if (pendingClearHistory.compareAndSet(true, false)) {
+                        session.purgeHistory()
+                    }
+                    mainHandler.post {
+                        onPageFinished(
+                            activeTitleRef.get().orEmpty(),
+                            url,
+                            canGoBackRef.get(),
+                            canGoForwardRef.get()
+                        )
                     }
                 }
             }
 
-            override fun onReceivedTitle(view: WebView?, title: String?) {
+            override fun onProgressChange(session: GeckoSession, progress: Int) {
+                if (progress == 100 || progress < lastReportedProgress || progress - lastReportedProgress >= 8) {
+                    lastReportedProgress = progress
+                    mainHandler.post { onProgressChanged(progress) }
+                }
+            }
+        }
+
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onTitleChange(session: GeckoSession, title: String?) {
                 if (!title.isNullOrBlank()) {
-                    onTitleReceived(title)
+                    activeTitleRef.set(title)
+                    mainHandler.post { onTitleReceived(title) }
                 }
             }
 
-            override fun onPermissionRequest(request: PermissionRequest?) {
-                if (request == null) return
-                val origin = request.origin
-                val isHttps = origin?.scheme.equals("https", ignoreCase = true)
-                val drmResources = request.resources.filter {
-                    it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
-                }.toTypedArray()
-                if (isHttps && drmResources.isNotEmpty()) {
-                    request.grant(drmResources)
-                } else {
-                    request.deny()
+            override fun onFirstComposite(session: GeckoSession) {
+                val url = activeUrlRef.get().orEmpty()
+                if (url.isNotBlank()) {
+                    mainHandler.post { onPageCommitVisible(url) }
                 }
             }
 
-            override fun onCreateWindow(
-                view: WebView?,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message?
-            ): Boolean {
-                // Keep navigation inside single browser tab (blocks popups and opens intentional _blank links inline)
-                if (!isUserGesture) return false
-                val hitResult = view?.hitTestResult
-                val targetUrl = hitResult?.extra
-                if (!targetUrl.isNullOrBlank() && UrlUtils.isAllowedWebScheme(targetUrl)) {
-                    view.loadUrl(targetUrl)
-                }
-                return false
-            }
-
-            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (customVideoView != null) {
-                    callback?.onCustomViewHidden()
-                    return
-                }
-                customVideoView = view
-                customViewCallback = callback
-                showFullscreenPill = true
-                onNativeFullscreenChanged(true)
-                val mode = latestAspectMode
-                val aspectScript = UrlUtils.buildApplyAspectScript(mode)
-                webView.evaluateJavascript(aspectScript, null)
-                // Re-apply shortly after YouTube's fullscreen JS finishes resizing the <video> tag
-                webView.postDelayed({
-                    if (customVideoView != null) {
-                        webView.evaluateJavascript(UrlUtils.buildApplyAspectScript(latestAspectMode), null)
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                mainHandler.post {
+                    showNativeAspectPicker = false
+                    showFullscreenPill = fullScreen
+                    onNativeFullscreenChanged(fullScreen)
+                    if (fullScreen) {
+                        GeckoBridgeController.applyAspectMode(latestAspectMode)
+                        mainHandler.postDelayed({
+                            GeckoBridgeController.applyAspectMode(latestAspectMode)
+                        }, 300L)
+                    } else {
+                        GeckoBridgeController.clearAspectMode()
                     }
-                }, 300L)
-            }
-
-            override fun onHideCustomView() {
-                showNativeAspectPicker = false
-                customVideoView = null
-                customViewCallback?.onCustomViewHidden()
-                customViewCallback = null
-                webView.evaluateJavascript(UrlUtils.buildClearAspectScript(), null)
-                onNativeFullscreenChanged(false)
+                }
             }
         }
 
-        // Apply smart per-site User-Agent BEFORE loading the initial target URL directly
-        webView.settings.userAgentString = if (state.isDesktopMode) {
-            UrlUtils.DESKTOP_USER_AGENT
-        } else {
-            UrlUtils.MOBILE_USER_AGENT
-        }
-        if (webView.url == null && state.currentUrl.isNotBlank()) {
-            webView.loadUrl(state.currentUrl)
+        session.historyDelegate = object : GeckoSession.HistoryDelegate {
+            override fun onHistoryStateChange(
+                session: GeckoSession,
+                historyList: GeckoSession.HistoryDelegate.HistoryList
+            ) {
+                historyListRef = historyList
+            }
         }
 
+        session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission
+            ): GeckoResult<Int> {
+                val isHttps = perm.uri.startsWith("https://", ignoreCase = true)
+                return if (isHttps && perm.permission == GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS) {
+                    GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW)
+                } else {
+                    GeckoResult.fromValue(GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY)
+                }
+            }
+
+            override fun onAndroidPermissionsRequest(
+                session: GeckoSession,
+                permissions: Array<out String>?,
+                callback: GeckoSession.PermissionDelegate.Callback
+            ) {
+                callback.reject()
+            }
+        }
+
+        session.mediaSessionDelegate = object : MediaSession.Delegate {
+            override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
+                activeGeckoMediaSession = mediaSession
+            }
+
+            override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
+                if (activeGeckoMediaSession === mediaSession) {
+                    activeGeckoMediaSession = null
+                }
+            }
+
+            override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
+                activeGeckoMediaSession = mediaSession
+                mainHandler.post {
+                    GeckoBridgeController.pollMediaState { onVideoPlayerStateUpdated(it) }
+                }
+            }
+
+            override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
+                activeGeckoMediaSession = mediaSession
+                mainHandler.post {
+                    GeckoBridgeController.pollMediaState { onVideoPlayerStateUpdated(it) }
+                }
+            }
+
+            override fun onStop(session: GeckoSession, mediaSession: MediaSession) {
+                if (activeGeckoMediaSession === mediaSession) {
+                    activeGeckoMediaSession = null
+                }
+            }
+        }
+
+        // Load initial target URL cleanly
+        if (state.currentUrl.isNotBlank()) {
+            session.loadUri(state.currentUrl)
+        }
+
+        // Connect lock-screen & Android Auto notification controls to GeckoView + bridge
         MediaPlaybackBridge.callback = object : MediaControlCallback {
             private fun pushRefreshedMediaState() {
-                pollMediaState(webView) { media ->
+                GeckoBridgeController.pollMediaState { media ->
                     onVideoPlayerStateUpdated(media)
                     if (media.hasActiveVideo) {
                         val title = media.videoTitle.ifBlank { latestPageTitle }
@@ -594,19 +551,22 @@ fun BrowserScreen(
 
             override fun onPlayFromNotification() {
                 mainHandler.post {
-                    webView.evaluateJavascript(UrlUtils.buildPlayScript()) { pushRefreshedMediaState() }
+                    activeGeckoMediaSession?.play()
+                    GeckoBridgeController.play { pushRefreshedMediaState() }
                 }
             }
 
             override fun onPauseFromNotification() {
                 mainHandler.post {
-                    webView.evaluateJavascript(UrlUtils.buildPauseScript()) { pushRefreshedMediaState() }
+                    activeGeckoMediaSession?.pause()
+                    GeckoBridgeController.pause { pushRefreshedMediaState() }
                 }
             }
 
             override fun onSkipNextFromNotification() {
                 mainHandler.post {
-                    webView.evaluateJavascript(UrlUtils.buildSkipNextScript()) {
+                    activeGeckoMediaSession?.nextTrack()
+                    GeckoBridgeController.skipNext {
                         mainHandler.postDelayed({ pushRefreshedMediaState() }, 750L)
                     }
                 }
@@ -614,7 +574,8 @@ fun BrowserScreen(
 
             override fun onSkipPreviousFromNotification() {
                 mainHandler.post {
-                    webView.evaluateJavascript(UrlUtils.buildSkipPreviousScript()) {
+                    activeGeckoMediaSession?.previousTrack()
+                    GeckoBridgeController.skipPrevious {
                         mainHandler.postDelayed({ pushRefreshedMediaState() }, 750L)
                     }
                 }
@@ -622,149 +583,146 @@ fun BrowserScreen(
 
             override fun onSeekToFromNotification(positionMs: Long) {
                 mainHandler.post {
-                    webView.evaluateJavascript(UrlUtils.buildSeekToScript(positionMs / 1000.0)) {
-                        pushRefreshedMediaState()
-                    }
+                    val sec = positionMs / 1000.0
+                    activeGeckoMediaSession?.seekTo(sec, true)
+                    GeckoBridgeController.seekTo(sec) { pushRefreshedMediaState() }
                 }
             }
 
             override fun onStopFromNotification() {
                 mainHandler.post {
-                    webView.evaluateJavascript(
-                        "(function(){document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});})();",
-                        null
-                    )
+                    activeGeckoMediaSession?.stop()
+                    GeckoBridgeController.pauseAllMedia()
                 }
             }
         }
 
+        // Keep unused parameter reference clear without touching state needlessly
+        @Suppress("UNUSED_EXPRESSION")
+        latestOnAdBlocked
+
         onDispose {
             handoffCoordinator?.clearForDisplay(displayId)
+            GeckoRuntimeHolder.eventListener = null
             MediaPlaybackBridge.callback = null
             MediaPlaybackBridge.stop(context)
-            // Do NOT destroy WebView on minor recomposition; clean up only when truly leaving composition
-            webView.removeJavascriptInterface(WebInputBridge.JS_INTERFACE_NAME)
-            webView.webViewClient = WebViewClient()
-            webView.webChromeClient = null
-            customViewCallback?.onCustomViewHidden()
-            customVideoView = null
-            webView.keepAudioAliveInBackground = false
-            webView.onPause()
-            webView.stopLoading()
-            webView.loadUrl("about:blank")
-            webView.clearHistory()
-            webView.destroy()
+            activeGeckoMediaSession = null
+            runCatching {
+                holder.view.releaseSession()
+                session.close()
+            }
         }
     }
 
     // Listen to ViewModel browser commands
-    LaunchedEffect(webView, commands) {
+    LaunchedEffect(holder, commands) {
         commands.collect { command ->
+            val session = holder?.session
             when (command) {
                 is BrowserCommand.LoadUrl -> {
-                    if (command.url.isNotBlank() && webView.url != command.url) {
+                    if (session != null && command.url.isNotBlank() && activeUrlRef.get() != command.url) {
                         if (command.clearHistory) {
                             pendingClearHistory.set(true)
                         }
-                        webView.stopLoading()
-                        webView.loadUrl(command.url)
+                        session.stop()
+                        session.loadUri(command.url)
                     }
                 }
-                BrowserCommand.GoBack -> if (webView.canGoBack()) webView.goBack()
-                BrowserCommand.GoForward -> if (webView.canGoForward()) webView.goForward()
-                BrowserCommand.Reload -> webView.reload()
-                BrowserCommand.Stop -> webView.stopLoading()
+                BrowserCommand.GoBack -> if (session != null && canGoBackRef.get()) session.goBack()
+                BrowserCommand.GoForward -> if (session != null && canGoForwardRef.get()) session.goForward()
+                BrowserCommand.Reload -> session?.reload()
+                BrowserCommand.Stop -> session?.stop()
                 is BrowserCommand.SetDesktopMode -> {
-                    webView.settings.useWideViewPort = command.enabled
-                    webView.settings.loadWithOverviewMode = command.enabled
-                    webView.settings.userAgentString = if (command.enabled) {
-                        UrlUtils.DESKTOP_USER_AGENT
+                    session?.settings?.userAgentMode = if (command.enabled) {
+                        GeckoSessionSettings.USER_AGENT_MODE_DESKTOP
                     } else {
-                        UrlUtils.MOBILE_USER_AGENT
+                        GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                    }
+                    session?.settings?.viewportMode = if (command.enabled) {
+                        GeckoSessionSettings.VIEWPORT_MODE_DESKTOP
+                    } else {
+                        GeckoSessionSettings.VIEWPORT_MODE_MOBILE
                     }
                 }
                 is BrowserCommand.ToggleExpandVideo -> {
-                    val script = UrlUtils.buildExpandVideoScript(command.aspectMode)
-                    webView.evaluateJavascript(script) { result ->
+                    GeckoBridgeController.toggleExpandVideo(command.aspectMode) { result ->
                         when {
-                            result?.contains("EXPANDED") == true -> {
+                            result.contains("EXPANDED") -> {
                                 onCinemaModeResult(true)
-                                pollMediaState(webView, onVideoPlayerStateUpdated)
+                                GeckoBridgeController.pollMediaState(onVideoPlayerStateUpdated)
                             }
-                            result?.contains("EXITED") == true -> onCinemaModeResult(false)
-                            result?.contains("CLICKED_FS") == true -> onCinemaModeResult(false)
-                            result?.contains("NO_VIDEO") == true -> {
+                            result.contains("EXITED") -> onCinemaModeResult(false)
+                            result.contains("NO_VIDEO") -> {
                                 onToastMessage("Start playing a video first to expand it fullscreen")
                             }
                         }
                     }
                 }
                 is BrowserCommand.SetVideoAspectMode -> {
-                    webView.evaluateJavascript(UrlUtils.buildApplyAspectScript(command.aspectMode), null)
+                    GeckoBridgeController.applyAspectMode(command.aspectMode)
                 }
                 BrowserCommand.PlayPauseVideo -> {
-                    webView.evaluateJavascript(UrlUtils.buildPlayPauseScript()) {
-                        pollMediaState(webView, onVideoPlayerStateUpdated)
+                    GeckoBridgeController.playPause {
+                        GeckoBridgeController.pollMediaState(onVideoPlayerStateUpdated)
                     }
                 }
                 is BrowserCommand.SeekTo -> {
-                    webView.evaluateJavascript(UrlUtils.buildSeekToScript(command.seconds)) {
-                        pollMediaState(webView, onVideoPlayerStateUpdated)
+                    GeckoBridgeController.seekTo(command.seconds) {
+                        GeckoBridgeController.pollMediaState(onVideoPlayerStateUpdated)
                     }
                 }
                 is BrowserCommand.SkipBy -> {
-                    webView.evaluateJavascript(UrlUtils.buildSkipByScript(command.deltaSec)) {
-                        pollMediaState(webView, onVideoPlayerStateUpdated)
+                    GeckoBridgeController.skipBy(command.deltaSec) {
+                        GeckoBridgeController.pollMediaState(onVideoPlayerStateUpdated)
                     }
                 }
                 BrowserCommand.ToggleMute -> {
-                    webView.evaluateJavascript(UrlUtils.buildToggleMuteScript()) {
-                        pollMediaState(webView, onVideoPlayerStateUpdated)
+                    GeckoBridgeController.toggleMute {
+                        GeckoBridgeController.pollMediaState(onVideoPlayerStateUpdated)
                     }
                 }
                 is BrowserCommand.SetPlaybackRate -> {
-                    webView.evaluateJavascript(UrlUtils.buildSetPlaybackRateScript(command.rate)) {
-                        pollMediaState(webView, onVideoPlayerStateUpdated)
+                    GeckoBridgeController.setPlaybackRate(command.rate) {
+                        GeckoBridgeController.pollMediaState(onVideoPlayerStateUpdated)
                     }
                 }
                 BrowserCommand.ClearCache -> {
-                    webView.clearCache(true)
-                    onToastMessage(cacheClearedMsg)
+                    GeckoRuntimeHolder.clearCache {
+                        mainHandler.post { onToastMessage(cacheClearedMsg) }
+                    }
                 }
                 BrowserCommand.ClearCookies -> {
-                    CookieManager.getInstance().removeAllCookies(null)
-                    CookieManager.getInstance().flush()
-                    webView.clearCache(true)
-                    onToastMessage(cookiesClearedMsg)
+                    GeckoRuntimeHolder.clearCookiesAndCache {
+                        mainHandler.post { onToastMessage(cookiesClearedMsg) }
+                    }
                 }
             }
         }
     }
 
-    // Restore WebView touch focus & JS timers when phone locks/unlocks or window refocuses
-    LaunchedEffect(webView, touchRecoveryTick) {
-        if (touchRecoveryTick > 0) {
-            webView.onResume()
-            webView.resumeTimers()
-            webView.isEnabled = true
-            webView.isFocusableInTouchMode = true
-            if (customVideoView == null) {
-                webView.requestFocus()
+    // Restore GeckoView touch focus when phone unlocks or window refocuses
+    LaunchedEffect(holder, touchRecoveryTick) {
+        if (holder != null && touchRecoveryTick > 0) {
+            holder.session.setActive(true)
+            holder.view.isEnabled = true
+            holder.view.isFocusableInTouchMode = true
+            if (!state.isNativeFullscreen) {
+                holder.view.requestFocus()
             }
         }
     }
 
-    // Poll HTML5 <video> state (including videoWidth/videoHeight) in both Car Player and native fullscreen
-    LaunchedEffect(webView, isVisible, state.isCinemaExpanded, state.isNativeFullscreen) {
-        if (isVisible && (state.isCinemaExpanded || state.isNativeFullscreen)) {
+    // Poll HTML5 <video> state in both Car Player and native fullscreen
+    LaunchedEffect(holder, isVisible, state.isCinemaExpanded, state.isNativeFullscreen) {
+        if (holder != null && isVisible && (state.isCinemaExpanded || state.isNativeFullscreen)) {
             while (true) {
-                pollMediaState(webView, onVideoPlayerStateUpdated)
+                GeckoBridgeController.pollMediaState(onVideoPlayerStateUpdated)
                 delay(750L)
             }
         }
     }
 
-    // Publish current tab URL to handoff coordinator so car display can pull non-media pages too
+    // Publish current tab URL to handoff coordinator so car display can pull live tabs
     LaunchedEffect(state.currentUrl, displayId, handoffCoordinator) {
         if (state.currentUrl.isNotBlank() && !state.currentUrl.equals("about:blank", ignoreCase = true)) {
             handoffCoordinator?.updateActive(
@@ -777,33 +735,31 @@ fun BrowserScreen(
     }
 
     // Pause phone audio/video immediately when Android Auto pulls this live tab
-    LaunchedEffect(webView, handoffCoordinator, displayId) {
+    LaunchedEffect(holder, handoffCoordinator, displayId) {
         handoffCoordinator?.pauseSourceDisplayId?.collect { sourceId ->
             if (sourceId == displayId) {
-                webView.evaluateJavascript(
-                    "(function(){document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});})();",
-                    null
-                )
+                activeGeckoMediaSession?.pause()
+                GeckoBridgeController.pauseAllMedia()
                 MediaPlaybackBridge.stop(context)
             }
         }
     }
 
     // Auto-seek and optionally resume playback once a handed-off video finishes initializing
-    LaunchedEffect(webView, pendingHandoffSeek) {
+    LaunchedEffect(holder, pendingHandoffSeek) {
         val pending = pendingHandoffSeek ?: return@LaunchedEffect
         val (targetSec, autoPlay) = pending
         var applied = false
         repeat(30) {
             if (applied) return@repeat
-            pollMediaState(webView) { media ->
+            GeckoBridgeController.pollMediaState { media ->
                 if (media.hasActiveVideo && !applied) {
                     applied = true
                     if (targetSec >= 3.0) {
-                        webView.evaluateJavascript(UrlUtils.buildSeekToScript(targetSec), null)
+                        GeckoBridgeController.seekTo(targetSec)
                     }
                     if (autoPlay) {
-                        webView.evaluateJavascript(UrlUtils.buildPlayScript(), null)
+                        GeckoBridgeController.play()
                     }
                     onPendingHandoffSeekConsumed()
                 }
@@ -815,8 +771,9 @@ fun BrowserScreen(
         }
     }
 
-    // Keep foreground MediaSession notification synced with cover art, seek bar, & controls without Binder/Intent spam
-    LaunchedEffect(webView, state.currentUrl) {
+    // Keep foreground MediaSession notification synced with cover art, seek bar, & controls
+    LaunchedEffect(holder, state.currentUrl) {
+        if (holder == null) return@LaunchedEffect
         if (!BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(state.currentUrl)) {
             MediaPlaybackBridge.stop(context)
             return@LaunchedEffect
@@ -825,7 +782,7 @@ fun BrowserScreen(
         var lastIntentSentAtMs = 0L
         var lastIntentPosMs = -1L
         while (true) {
-            pollMediaState(webView) { media ->
+            GeckoBridgeController.pollMediaState { media ->
                 val activeTitle = media.videoTitle.ifBlank { latestPageTitle }
                 val subtitle = media.videoArtist.ifBlank { UrlUtils.extractHost(latestCurrentUrl) }
                 val posMs = (media.currentTimeSec * 1000.0).toLong()
@@ -913,9 +870,9 @@ fun BrowserScreen(
         }
     }
 
-    // Auto-collapse native fullscreen floating pill after a short idle window (paused while picker is open)
-    LaunchedEffect(customVideoView, showFullscreenPill, showNativeAspectPicker, state.videoAspectMode) {
-        if (customVideoView != null && showFullscreenPill && !showNativeAspectPicker) {
+    // Auto-collapse native fullscreen floating pill after a short idle window
+    LaunchedEffect(state.isNativeFullscreen, showFullscreenPill, showNativeAspectPicker, state.videoAspectMode) {
+        if (state.isNativeFullscreen && showFullscreenPill && !showNativeAspectPicker) {
             delay(4000L)
             showFullscreenPill = false
         }
@@ -933,24 +890,17 @@ fun BrowserScreen(
             showNativeAspectPicker -> {
                 showNativeAspectPicker = false
             }
-            customVideoView != null -> {
+            state.isNativeFullscreen -> {
                 showNativeAspectPicker = false
-                customVideoView?.apply {
-                    scaleX = 1f
-                    scaleY = 1f
-                }
-                val cb = customViewCallback
-                customVideoView = null
-                customViewCallback = null
-                cb?.onCustomViewHidden()
-                webView.evaluateJavascript(UrlUtils.buildClearAspectScript(), null)
+                holder?.session?.exitFullScreen()
+                GeckoBridgeController.clearAspectMode()
                 onNativeFullscreenChanged(false)
             }
             state.isCinemaExpanded -> {
                 onToggleExpandVideo()
             }
-            !pendingClearHistory.get() && canGoBackWithinSameSite(webView) -> {
-                webView.goBack()
+            !pendingClearHistory.get() && canGoBackWithinSameSite(historyListRef, canGoBackRef.get(), activeUrlRef.get().orEmpty()) -> {
+                holder?.session?.goBack()
             }
             else -> {
                 onNavigateHome()
@@ -989,7 +939,6 @@ fun BrowserScreen(
                     }
                 )
         ) {
-            // Always-visible slim browser top bar while browsing (never overlaps YouTube logo/menu!)
             if (showSlimBar) {
                 Surface(
                     color = ConsoleSurface,
@@ -1017,8 +966,8 @@ fun BrowserScreen(
                         }
                         IconButton(
                             onClick = {
-                                if (!pendingClearHistory.get() && canGoBackWithinSameSite(webView)) {
-                                    webView.goBack()
+                                if (!pendingClearHistory.get() && canGoBackWithinSameSite(historyListRef, canGoBackRef.get(), activeUrlRef.get().orEmpty())) {
+                                    holder?.session?.goBack()
                                 } else {
                                     onNavigateHome()
                                 }
@@ -1091,7 +1040,6 @@ fun BrowserScreen(
                 }
             }
 
-            // Thin accent progress indicator during page loads
             if (state.isLoading && showSlimBar) {
                 LinearProgressIndicator(
                     progress = { (state.progress / 100f).coerceIn(0.05f, 1f) },
@@ -1103,7 +1051,6 @@ fun BrowserScreen(
                 )
             }
 
-            // Short dismissible hint only if a streaming site is somehow in Mobile view
             if (showDrmBanner && !state.isDesktopMode && showSlimBar && dismissedDrmForUrl != state.currentUrl) {
                 Surface(
                     color = ConsoleSurfaceHigh,
@@ -1133,21 +1080,22 @@ fun BrowserScreen(
                 }
             }
 
-            // WebView viewport safely padded inside system bars
+            // GeckoView viewport (Firefox engine + official uBlock Origin extension)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                AndroidView(
-                    factory = {
-                        (webView.parent as? ViewGroup)?.removeView(webView)
-                        webView
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                if (holder != null) {
+                    AndroidView(
+                        factory = {
+                            (holder.view.parent as? ViewGroup)?.removeView(holder.view)
+                            holder.view
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
 
-                // Opaque site-switch curtain so stale YouTube frames never bleed behind a newly tapped site
                 if (state.isSwitchingSite && state.errorMessage == null) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -1201,13 +1149,12 @@ fun BrowserScreen(
                     }
                 }
 
-                // Error overlay when offline or host unreachable
                 if (state.errorMessage != null) {
                     BrowserErrorOverlay(
                         message = state.errorMessage,
                         onRetry = {
                             onPageStarted(state.currentUrl)
-                            webView.reload()
+                            holder?.session?.reload()
                         },
                         onGoHome = onNavigateHome
                     )
@@ -1215,8 +1162,8 @@ fun BrowserScreen(
             }
         }
 
-        // Dedicated Car YouTube Theatre Player HUD overlay when cinema mode is expanded
-        if (state.isCinemaExpanded && !state.isNativeFullscreen && customVideoView == null) {
+        // Dedicated Car Theatre Player HUD overlay when cinema mode is expanded
+        if (state.isCinemaExpanded && !state.isNativeFullscreen) {
             CarVideoPlayerHud(
                 playerState = state.videoPlayerState,
                 fallbackTitle = state.pageTitle,
@@ -1234,7 +1181,7 @@ fun BrowserScreen(
             )
         }
 
-        // Expandable single-row address bar & tools popover (opened from slim bar URL pill or Menu icon)
+        // Expandable single-row address bar & tools popover
         BrowserFloatingMenuOverlay(
             visible = showFloatingMenu && !state.isNativeFullscreen && !state.isCinemaExpanded,
             urlText = urlBarText,
@@ -1256,10 +1203,10 @@ fun BrowserScreen(
                 keyboardController?.hide()
                 onOpenUrl(urlBarText)
             },
-            onBack = { webView.goBack() },
-            onForward = { webView.goForward() },
+            onBack = { holder?.session?.goBack() },
+            onForward = { holder?.session?.goForward() },
             onReloadOrStop = {
-                if (state.isLoading) webView.stopLoading() else webView.reload()
+                if (state.isLoading) holder?.session?.stop() else holder?.session?.reload()
             },
             onOpenKeyboard = {
                 if (isEditingUrl) {
@@ -1281,17 +1228,18 @@ fun BrowserScreen(
                         isPasswordVisible = false,
                         target = CarKeyboardTarget.WEB_INPUT
                     )
-                    webView.evaluateJavascript(WebInputBridge.buildInputBridgeScript(), null)
-                    inspectAndBindWebInput(webView) { attached, kind, value ->
-                        if (carKeyboardState.isVisible && carKeyboardState.target == CarKeyboardTarget.WEB_INPUT) {
-                            carKeyboardState = CarKeyboardState(
-                                isVisible = true,
-                                fieldKind = kind,
-                                isFieldAttached = attached,
-                                currentText = value,
-                                isPasswordVisible = false,
-                                target = CarKeyboardTarget.WEB_INPUT
-                            )
+                    GeckoBridgeController.inspectInput { attached, kind, value ->
+                        mainHandler.post {
+                            if (carKeyboardState.isVisible && carKeyboardState.target == CarKeyboardTarget.WEB_INPUT) {
+                                carKeyboardState = CarKeyboardState(
+                                    isVisible = true,
+                                    fieldKind = kind,
+                                    isFieldAttached = attached,
+                                    currentText = value,
+                                    isPasswordVisible = false,
+                                    target = CarKeyboardTarget.WEB_INPUT
+                                )
+                            }
                         }
                     }
                 }
@@ -1309,67 +1257,9 @@ fun BrowserScreen(
             }
         )
 
-        // Native HTML5 Fullscreen Video Overlay (used by YouTube fullscreen button)
-        if (customVideoView != null) {
-            val nativeScale = UrlUtils.computeVideoScale(
-                containerWidth = nativeFsWidth,
-                containerHeight = nativeFsHeight,
-                videoWidth = state.videoPlayerState.videoWidth,
-                videoHeight = state.videoPlayerState.videoHeight,
-                mode = state.videoAspectMode
-            )
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-                    .clipToBounds()
-                    .onSizeChanged { size ->
-                        nativeFsWidth = size.width
-                        nativeFsHeight = size.height
-                    }
-            ) {
-                AndroidView(
-                    factory = { ctx ->
-                        FrameLayout(ctx).apply {
-                            setBackgroundColor(android.graphics.Color.BLACK)
-                            clipChildren = true
-                            clipToPadding = true
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                        }
-                    },
-                    update = { container ->
-                        val video = customVideoView
-                        if (video != null) {
-                            if (video.parent !== container) {
-                                container.removeAllViews()
-                                (video.parent as? ViewGroup)?.removeView(video)
-                                container.addView(
-                                    video,
-                                    FrameLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                )
-                            }
-                            video.pivotX = (container.width / 2f).takeIf { it > 0f } ?: (nativeFsWidth / 2f)
-                            video.pivotY = (container.height / 2f).takeIf { it > 0f } ?: (nativeFsHeight / 2f)
-                            video.scaleX = nativeScale
-                            video.scaleY = nativeScale
-                            video.requestLayout()
-                        } else {
-                            container.removeAllViews()
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clipToBounds()
-                )
-
-                // Dismiss picker when tapping anywhere outside the popup on the fullscreen video
+        // Native fullscreen floating aspect & exit controls (GeckoView renders fullscreen video directly)
+        if (state.isNativeFullscreen) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 if (showNativeAspectPicker) {
                     Box(
                         modifier = Modifier
@@ -1384,8 +1274,6 @@ fun BrowserScreen(
                     )
                 }
 
-                // Unobstructed middle-right edge pill (CenterEnd) — completely clear of YouTube's
-                // top-right Settings/quality gear, top-left title, and bottom scrub bar.
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1429,15 +1317,8 @@ fun BrowserScreen(
                                 accent = AmberParked,
                                 onClick = {
                                     showNativeAspectPicker = false
-                                    customVideoView?.apply {
-                                        scaleX = 1f
-                                        scaleY = 1f
-                                    }
-                                    val cb = customViewCallback
-                                    customVideoView = null
-                                    customViewCallback = null
-                                    cb?.onCustomViewHidden()
-                                    webView.evaluateJavascript(UrlUtils.buildClearAspectScript(), null)
+                                    holder?.session?.exitFullScreen()
+                                    GeckoBridgeController.clearAspectMode()
                                     onNativeFullscreenChanged(false)
                                 },
                                 testTag = "native_fs_exit_button"
@@ -1467,7 +1348,7 @@ fun BrowserScreen(
             }
         }
 
-        // Built-in privacy-safe Car Touch Keyboard (auto-opens on Google Sign-In password steps & car display)
+        // Built-in privacy-safe Car Touch Keyboard
         AnimatedVisibility(
             visible = carKeyboardState.isVisible && !state.isNativeFullscreen,
             enter = slideInVertically { it } + fadeIn(),
@@ -1482,7 +1363,7 @@ fun BrowserScreen(
                         isEditingUrl = true
                         urlBarText = nextValue
                     } else {
-                        webView.evaluateJavascript(WebInputBridge.buildApplyInputValueScript(nextValue), null)
+                        GeckoBridgeController.applyInputValue(nextValue)
                     }
                 },
                 onSubmit = {
@@ -1492,16 +1373,18 @@ fun BrowserScreen(
                         isEditingUrl = false
                         onOpenUrl(urlBarText)
                     } else {
-                        webView.evaluateJavascript(WebInputBridge.buildSubmitInputScript(), null)
+                        GeckoBridgeController.submitInput()
                     }
                 },
                 onRescanField = {
-                    inspectAndBindWebInput(webView) { attached, kind, value ->
-                        carKeyboardState = carKeyboardState.copy(
-                            isFieldAttached = attached,
-                            fieldKind = kind,
-                            currentText = if (attached) value else carKeyboardState.currentText
-                        )
+                    GeckoBridgeController.inspectInput { attached, kind, value ->
+                        mainHandler.post {
+                            carKeyboardState = carKeyboardState.copy(
+                                isFieldAttached = attached,
+                                fieldKind = kind,
+                                currentText = if (attached) value else carKeyboardState.currentText
+                            )
+                        }
                     }
                 },
                 onTogglePasswordVisibility = {
@@ -1513,8 +1396,8 @@ fun BrowserScreen(
                     val target = carKeyboardState.target
                     carKeyboardState = CarKeyboardState()
                     if (target == CarKeyboardTarget.WEB_INPUT) {
-                        webView.evaluateJavascript(WebInputBridge.buildFocusActiveInputScript()) {
-                            requestSystemKeyboard(webView)
+                        GeckoBridgeController.focusInput {
+                            holder?.view?.let { requestSystemKeyboard(it) }
                         }
                     } else {
                         keyboardController?.show()
@@ -1528,63 +1411,41 @@ fun BrowserScreen(
     }
 }
 
-private fun inspectAndBindWebInput(
-    webView: WebView,
-    onResult: (attached: Boolean, kind: CarKeyboardFieldKind, value: String) -> Unit
-) {
-    webView.evaluateJavascript(WebInputBridge.buildInspectAndBindActiveScript()) { raw ->
-        if (raw.isNullOrBlank() || raw == "null") {
-            onResult(false, CarKeyboardFieldKind.TEXT, "")
-            return@evaluateJavascript
-        }
-        val parsed = runCatching {
-            val unwrapped = when (val token = JSONTokener(raw).nextValue()) {
-                is String -> JSONObject(token)
-                is JSONObject -> token
-                else -> null
-            }
-            if (unwrapped != null) {
-                Triple(
-                    unwrapped.optBoolean("attached", false),
-                    CarKeyboardFieldKind.fromRaw(unwrapped.optString("kind", "text")),
-                    unwrapped.optString("value", "")
-                )
-            } else {
-                null
-            }
-        }.getOrNull()
-        if (parsed != null) {
-            onResult(parsed.first, parsed.second, parsed.third)
-        } else {
-            onResult(false, CarKeyboardFieldKind.TEXT, "")
-        }
+private fun requestSystemKeyboard(view: View) {
+    view.post {
+        view.isFocusable = true
+        view.isFocusableInTouchMode = true
+        view.requestFocus(View.FOCUS_DOWN)
+        val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.restartInput(view)
+        imm?.showSoftInput(view, 0)
     }
-}
-
-private fun requestSystemKeyboard(webView: WebView) {
-    webView.post {
-        webView.isFocusable = true
-        webView.isFocusableInTouchMode = true
-        webView.requestFocus(View.FOCUS_DOWN)
-        val imm = webView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.restartInput(webView)
-        imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
-    }
-    webView.postDelayed({
-        webView.requestFocus(View.FOCUS_DOWN)
-        val imm = webView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.restartInput(webView)
-        imm?.showSoftInput(webView, InputMethodManager.SHOW_IMPLICIT)
+    view.postDelayed({
+        view.requestFocus(View.FOCUS_DOWN)
+        val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.restartInput(view)
+        imm?.showSoftInput(view, 0)
     }, 180L)
 }
 
-private fun canGoBackWithinSameSite(webView: WebView): Boolean {
-    if (!webView.canGoBack()) return false
-    val list = webView.copyBackForwardList()
-    val prevIndex = list.currentIndex - 1
-    if (prevIndex < 0) return false
-    val currentUrl = webView.url ?: list.currentItem?.url.orEmpty()
-    val prevUrl = list.getItemAtIndex(prevIndex)?.url.orEmpty()
+private fun hideSystemKeyboard(view: View) {
+    val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+    imm?.hideSoftInputFromWindow(view.windowToken, 0)
+    view.postDelayed({
+        imm?.hideSoftInputFromWindow(view.windowToken, 0)
+    }, 80L)
+}
+
+private fun canGoBackWithinSameSite(
+    historyList: GeckoSession.HistoryDelegate.HistoryList?,
+    canGoBack: Boolean,
+    currentUrl: String
+): Boolean {
+    if (!canGoBack) return false
+    if (historyList == null) return true
+    val prevIndex = historyList.currentIndex - 1
+    if (prevIndex < 0 || prevIndex >= historyList.size) return false
+    val prevUrl = historyList[prevIndex].uri
     if (currentUrl.isBlank() || prevUrl.isBlank()) return false
     val currentHost = UrlUtils.extractHost(currentUrl)
     val prevHost = UrlUtils.extractHost(prevUrl)
@@ -1592,50 +1453,6 @@ private fun canGoBackWithinSameSite(webView: WebView): Boolean {
         currentHost.endsWith(".$prevHost", ignoreCase = true) ||
         prevHost.endsWith(".$currentHost", ignoreCase = true)
 }
-
-private fun hideSystemKeyboard(webView: WebView) {
-    val imm = webView.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-    imm?.hideSoftInputFromWindow(webView.windowToken, 0)
-    webView.postDelayed({
-        imm?.hideSoftInputFromWindow(webView.windowToken, 0)
-    }, 80L)
-}
-
-private fun pollMediaState(
-    webView: WebView,
-    onUpdate: (VideoPlayerState) -> Unit
-) {
-    webView.evaluateJavascript(UrlUtils.buildMediaStatePollScript()) { raw ->
-        if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
-        runCatching {
-            val unwrapped = when (val parsed = JSONTokener(raw).nextValue()) {
-                is String -> JSONObject(parsed)
-                is JSONObject -> parsed
-                else -> return@runCatching
-            }
-            onUpdate(
-                VideoPlayerState(
-                    hasActiveVideo = unwrapped.optBoolean("hasVideo", false),
-                    isPlaying = unwrapped.optBoolean("playing", false),
-                    currentTimeSec = unwrapped.optDouble("currentTime", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                    durationSec = unwrapped.optDouble("duration", 0.0).takeIf { it.isFinite() } ?: 0.0,
-                    isMuted = unwrapped.optBoolean("muted", false),
-                    playbackRate = unwrapped.optDouble("rate", 1.0).toFloat().takeIf { it.isFinite() } ?: 1.0f,
-                    videoWidth = unwrapped.optInt("videoWidth", 0),
-                    videoHeight = unwrapped.optInt("videoHeight", 0),
-                    videoTitle = unwrapped.optString("title", ""),
-                    videoArtist = unwrapped.optString("artist", ""),
-                    videoAlbum = unwrapped.optString("album", ""),
-                    artworkUrl = unwrapped.optString("artworkUrl", "")
-                )
-            )
-        }
-    }
-}
-
-
-
-
 
 @Composable
 private fun FloatingControlPill(

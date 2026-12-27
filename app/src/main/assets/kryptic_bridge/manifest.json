@@ -1,0 +1,46 @@
+{
+  "manifest_version": 2,
+  "name": "Kryptic CarPlay Bridge",
+  "version": "1.0.0",
+  "description": "Connects media controls, background audio keep-alive, fullscreen aspect, and car keyboard between Kryptic CarPlay and web pages.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "kryptic-bridge@krypticcarplay.app",
+      "strict_min_version": "120.0"
+    },
+    "gecko_android": {
+      "strict_min_version": "120.0"
+    }
+  },
+  "permissions": [
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons",
+    "tabs",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.youtube.com/*",
+        "https://youtube.com/*",
+        "https://youtu.be/*"
+      ],
+      "js": ["content_start.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": ["content_bridge.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

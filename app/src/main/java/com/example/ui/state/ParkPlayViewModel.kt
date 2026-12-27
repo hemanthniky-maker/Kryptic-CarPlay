@@ -554,6 +554,7 @@ class ParkPlayViewModel(
 
     fun updateAdBlockerEnabled(value: Boolean) = viewModelScope.launch {
         settingsRepository.setAdBlockerEnabled(value)
+        com.example.browser.GeckoRuntimeHolder.setAdBlockerEnabled(value)
         _browserCommands.tryEmit(BrowserCommand.Reload)
     }
 
@@ -561,6 +562,7 @@ class ParkPlayViewModel(
         val nextEnabled = !settings.value.adBlockerEnabled
         viewModelScope.launch {
             settingsRepository.setAdBlockerEnabled(nextEnabled)
+            com.example.browser.GeckoRuntimeHolder.setAdBlockerEnabled(nextEnabled)
             _messages.tryEmit(if (nextEnabled) enabledMessage else disabledMessage)
             _browserCommands.tryEmit(BrowserCommand.Reload)
         }
