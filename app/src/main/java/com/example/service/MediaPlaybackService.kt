@@ -8,6 +8,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -15,9 +17,22 @@ import android.os.Build
 import android.os.IBinder
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 
 interface MediaControlCallback {
-    fun onPlayPauseFromNotification()
+    fun onPlayFromNotification()
+    fun onPauseFromNotification()
+    fun onSkipNextFromNotification()
+    fun onSkipPreviousFromNotification()
+    fun onSeekToFromNotification(positionMs: Long)
     fun onStopFromNotification()
 }
 
@@ -32,24 +47,42 @@ object MediaPlaybackBridge {
         context: Context,
         title: String,
         subtitle: String,
+        album: String = "",
+        artworkUrl: String = "",
+        positionMs: Long = 0L,
+        durationMs: Long = 0L,
+        playbackRate: Float = 1f,
         isPlaying: Boolean
     ) {
         val intent = Intent(context, MediaPlaybackService::class.java).apply {
             action = MediaPlaybackService.ACTION_UPDATE
-            putExtra(MediaPlaybackService.EXTRA_TITLE, title.ifBlank { context.getString(R.string.app_name) })
+            putExtra(
+                MediaPlaybackService.EXTRA_TITLE,
+                title.ifBlank { context.getString(R.string.app_name) }
+            )
             putExtra(MediaPlaybackService.EXTRA_SUBTITLE, subtitle)
+            putExtra(MediaPlaybackService.EXTRA_ALBUM, album)
+            putExtra(MediaPlaybackService.EXTRA_ARTWORK_URL, artworkUrl)
+            putExtra(MediaPlaybackService.EXTRA_POSITION_MS, positionMs.coerceAtLeast(0L))
+            putExtra(MediaPlaybackService.EXTRA_DURATION_MS, durationMs.coerceAtLeast(0L))
+            putExtra(
+                MediaPlaybackService.EXTRA_PLAYBACK_RATE,
+                if (playbackRate.isFinite() && playbackRate > 0f) playbackRate else 1f
+            )
             putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, isPlaying)
         }
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
+            // Only promote via startForegroundService on initial start; avoid Android 12+ background FGS exceptions on updates
+            if (isServiceRunning || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 context.startService(intent)
+            } else {
+                context.startForegroundService(intent)
             }
         }
     }
 
     fun stop(context: Context) {
+        isServiceRunning = false
         runCatching {
             context.stopService(Intent(context, MediaPlaybackService::class.java))
         }
@@ -57,31 +90,68 @@ object MediaPlaybackBridge {
 }
 
 /**
- * Lightweight foreground media service with platform MediaSession & lock-screen controls
- * so web audio (YouTube / YouTube Music) keeps playing reliably when the phone screen locks.
+ * Foreground media service matching Brave/Chromium's Android MediaSession architecture:
+ * fetches and caches album/video cover art, publishes duration + position + seek/skip actions,
+ * and posts a PUBLIC transport notification for the Android lock screen and Media Carousel.
  */
 class MediaPlaybackService : Service() {
 
     private var mediaSession: MediaSession? = null
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var artworkFetchJob: Job? = null
+
     private var currentTitle: String = "Kryptic CarPlay"
     private var currentSubtitle: String = ""
+    private var currentAlbum: String = ""
+    private var currentArtworkUrl: String = ""
+    private var cachedArtworkUrl: String = ""
+    private var cachedArtworkBitmap: Bitmap? = null
+    private var fallbackArtworkBitmap: Bitmap? = null
+    private var currentPositionMs: Long = 0L
+    private var currentDurationMs: Long = 0L
+    private var currentPlaybackRate: Float = 1f
     private var isPlaying: Boolean = true
+    private var isInForeground: Boolean = false
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        fallbackArtworkBitmap = runCatching {
+            BitmapFactory.decodeResource(resources, R.mipmap.ic_launcher)
+        }.getOrNull()
+
         mediaSession = MediaSession(this, "KrypticCarPlayMedia").apply {
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
-                    MediaPlaybackBridge.callback?.onPlayPauseFromNotification()
+                    isPlaying = true
+                    MediaPlaybackBridge.callback?.onPlayFromNotification()
+                    updateSessionAndNotification()
                 }
 
                 override fun onPause() {
-                    MediaPlaybackBridge.callback?.onPlayPauseFromNotification()
+                    isPlaying = false
+                    MediaPlaybackBridge.callback?.onPauseFromNotification()
+                    updateSessionAndNotification()
+                }
+
+                override fun onSkipToNext() {
+                    MediaPlaybackBridge.callback?.onSkipNextFromNotification()
+                }
+
+                override fun onSkipToPrevious() {
+                    MediaPlaybackBridge.callback?.onSkipPreviousFromNotification()
+                }
+
+                override fun onSeekTo(pos: Long) {
+                    currentPositionMs = pos.coerceAtLeast(0L)
+                    MediaPlaybackBridge.callback?.onSeekToFromNotification(currentPositionMs)
+                    updateSessionAndNotification()
                 }
 
                 override fun onStop() {
+                    MediaPlaybackBridge.isServiceRunning = false
                     MediaPlaybackBridge.callback?.onStopFromNotification()
+                    stopForegroundCompat()
                     stopSelf()
                 }
             })
@@ -92,9 +162,20 @@ class MediaPlaybackService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_TOGGLE_PLAY_PAUSE -> {
-                MediaPlaybackBridge.callback?.onPlayPauseFromNotification()
-                isPlaying = !isPlaying
+                if (isPlaying) {
+                    isPlaying = false
+                    MediaPlaybackBridge.callback?.onPauseFromNotification()
+                } else {
+                    isPlaying = true
+                    MediaPlaybackBridge.callback?.onPlayFromNotification()
+                }
                 updateSessionAndNotification()
+            }
+            ACTION_PREV -> {
+                MediaPlaybackBridge.callback?.onSkipPreviousFromNotification()
+            }
+            ACTION_NEXT -> {
+                MediaPlaybackBridge.callback?.onSkipNextFromNotification()
             }
             ACTION_STOP -> {
                 MediaPlaybackBridge.isServiceRunning = false
@@ -107,7 +188,19 @@ class MediaPlaybackService : Service() {
                 currentTitle = intent?.getStringExtra(EXTRA_TITLE)
                     ?.takeIf { it.isNotBlank() } ?: getString(R.string.app_name)
                 currentSubtitle = intent?.getStringExtra(EXTRA_SUBTITLE).orEmpty()
+                currentAlbum = intent?.getStringExtra(EXTRA_ALBUM).orEmpty()
+                val incomingArtworkUrl = intent?.getStringExtra(EXTRA_ARTWORK_URL).orEmpty()
+                currentPositionMs = intent?.getLongExtra(EXTRA_POSITION_MS, 0L)?.coerceAtLeast(0L) ?: 0L
+                currentDurationMs = intent?.getLongExtra(EXTRA_DURATION_MS, 0L)?.coerceAtLeast(0L) ?: 0L
+                currentPlaybackRate = intent?.getFloatExtra(EXTRA_PLAYBACK_RATE, 1f)
+                    ?.takeIf { it.isFinite() && it > 0f } ?: 1f
                 isPlaying = intent?.getBooleanExtra(EXTRA_IS_PLAYING, true) ?: true
+
+                if (incomingArtworkUrl != currentArtworkUrl) {
+                    currentArtworkUrl = incomingArtworkUrl
+                    fetchArtworkIfNeeded(incomingArtworkUrl)
+                }
+
                 MediaPlaybackBridge.isServiceRunning = true
                 updateSessionAndNotification()
             }
@@ -115,43 +208,144 @@ class MediaPlaybackService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun updateSessionAndNotification() {
-        val session = mediaSession
-        if (session != null) {
-            val stateCode = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
-            val actions = PlaybackState.ACTION_PLAY or
-                PlaybackState.ACTION_PAUSE or
-                PlaybackState.ACTION_PLAY_PAUSE or
-                PlaybackState.ACTION_STOP
-            session.setPlaybackState(
-                PlaybackState.Builder()
-                    .setActions(actions)
-                    .setState(stateCode, PlaybackState.PLAYBACK_POSITION_UNKNOWN, if (isPlaying) 1f else 0f)
-                    .build()
-            )
-            session.setMetadata(
-                MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, currentSubtitle)
-                    .build()
-            )
+    private fun fetchArtworkIfNeeded(url: String) {
+        if (url.isBlank()) {
+            artworkFetchJob?.cancel()
+            cachedArtworkUrl = ""
+            cachedArtworkBitmap = null
+            return
         }
+        if (url == cachedArtworkUrl && cachedArtworkBitmap != null) return
 
-        val notification = buildNotification(session)
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                )
-            } else {
-                startForeground(NOTIFICATION_ID, notification)
+        artworkFetchJob?.cancel()
+        artworkFetchJob = serviceScope.launch {
+            val fetched = withContext(Dispatchers.IO) {
+                downloadDownsampledBitmap(url, MAX_ARTWORK_PX)
+            }
+            if (url == currentArtworkUrl && fetched != null) {
+                cachedArtworkUrl = url
+                cachedArtworkBitmap = fetched
+                updateSessionAndNotification()
             }
         }
     }
 
-    private fun buildNotification(session: MediaSession?): Notification {
+    private fun downloadDownsampledBitmap(rawUrl: String, maxDimPx: Int): Bitmap? {
+        if (!rawUrl.startsWith("http://", ignoreCase = true) &&
+            !rawUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            return null
+        }
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 6_000
+                readTimeout = 8_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "KrypticCarPlay-Media/1.0")
+            }
+            if (conn.responseCode !in 200..299) return null
+            val bytes = conn.inputStream.use { it.readBytes() }
+            if (bytes.isEmpty() || bytes.size > 6 * 1024 * 1024) return null
+
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > maxDimPx * 2 ||
+                bounds.outHeight / sampleSize > maxDimPx * 2
+            ) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                ?: return null
+            if (decoded.width > maxDimPx || decoded.height > maxDimPx) {
+                val scale = maxDimPx.toFloat() / maxOf(decoded.width, decoded.height).toFloat()
+                val scaledW = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val scaledH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, scaledW, scaledH, true).also {
+                    if (it != decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun activeArtworkBitmap(): Bitmap? {
+        return if (currentArtworkUrl.isNotBlank() && cachedArtworkUrl == currentArtworkUrl) {
+            cachedArtworkBitmap ?: fallbackArtworkBitmap
+        } else {
+            fallbackArtworkBitmap
+        }
+    }
+
+    private fun updateSessionAndNotification() {
+        val artwork = activeArtworkBitmap()
+        val session = mediaSession
+        if (session != null) {
+            val stateCode = if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED
+            var actions = PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_PLAY_PAUSE or
+                PlaybackState.ACTION_STOP or
+                PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                PlaybackState.ACTION_SKIP_TO_NEXT
+            if (currentDurationMs > 0L) {
+                actions = actions or PlaybackState.ACTION_SEEK_TO
+            }
+            val speed = if (isPlaying) currentPlaybackRate else 0f
+            session.setPlaybackState(
+                PlaybackState.Builder()
+                    .setActions(actions)
+                    .setState(stateCode, currentPositionMs, speed)
+                    .build()
+            )
+            val metaBuilder = MediaMetadata.Builder()
+                .putString(MediaMetadata.METADATA_KEY_TITLE, currentTitle)
+                .putString(MediaMetadata.METADATA_KEY_ARTIST, currentSubtitle)
+            if (currentAlbum.isNotBlank()) {
+                metaBuilder.putString(MediaMetadata.METADATA_KEY_ALBUM, currentAlbum)
+            }
+            if (currentDurationMs > 0L) {
+                metaBuilder.putLong(MediaMetadata.METADATA_KEY_DURATION, currentDurationMs)
+            }
+            if (artwork != null) {
+                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artwork)
+                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_ART, artwork)
+                metaBuilder.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artwork)
+            }
+            session.setMetadata(metaBuilder.build())
+        }
+
+        val notification = buildNotification(session, artwork)
+        runCatching {
+            if (!isInForeground) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+                isInForeground = true
+            } else {
+                val manager = getSystemService(NotificationManager::class.java)
+                manager?.notify(NOTIFICATION_ID, notification)
+            }
+        }
+    }
+
+    private fun buildNotification(session: MediaSession?, artwork: Bitmap?): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -161,25 +355,24 @@ class MediaPlaybackService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val toggleIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_TOGGLE_PLAY_PAUSE },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+        val prevIntent = serviceActionIntent(1, ACTION_PREV)
+        val toggleIntent = serviceActionIntent(2, ACTION_TOGGLE_PLAY_PAUSE)
+        val nextIntent = serviceActionIntent(3, ACTION_NEXT)
+        val stopIntent = serviceActionIntent(4, ACTION_STOP)
 
-        val stopIntent = PendingIntent.getService(
-            this,
-            2,
-            Intent(this, MediaPlaybackService::class.java).apply { action = ACTION_STOP },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val playPauseIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        val playPauseLabel = if (isPlaying) getString(R.string.player_pause) else getString(R.string.player_play)
+        val playPauseIcon = if (isPlaying) {
+            android.R.drawable.ic_media_pause
+        } else {
+            android.R.drawable.ic_media_play
+        }
+        val playPauseLabel = if (isPlaying) {
+            getString(R.string.player_pause)
+        } else {
+            getString(R.string.player_play)
+        }
 
         val mediaStyle = Notification.MediaStyle()
-            .setShowActionsInCompactView(0, 1)
+            .setShowActionsInCompactView(0, 1, 2)
         if (session != null) {
             mediaStyle.setMediaSession(session.sessionToken)
         }
@@ -191,18 +384,62 @@ class MediaPlaybackService : Service() {
             Notification.Builder(this)
         }
 
-        return builder
+        builder
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(currentTitle)
             .setContentText(currentSubtitle.ifBlank { getString(R.string.app_name) })
             .setContentIntent(openAppIntent)
-            .setOngoing(isPlaying)
+            .setCategory(Notification.CATEGORY_TRANSPORT)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(isPlaying)
+            .setShowWhen(false)
             .setOnlyAlertOnce(true)
-            .addAction(Notification.Action.Builder(playPauseIcon, playPauseLabel, toggleIntent).build())
-            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, getString(R.string.browser_stop), stopIntent).build())
+            .addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_previous,
+                    "Previous",
+                    prevIntent
+                ).build()
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    playPauseIcon,
+                    playPauseLabel,
+                    toggleIntent
+                ).build()
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_media_next,
+                    "Next",
+                    nextIntent
+                ).build()
+            )
+            .addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    getString(R.string.browser_stop),
+                    stopIntent
+                ).build()
+            )
             .setStyle(mediaStyle)
-            .build()
+
+        if (artwork != null) {
+            builder.setLargeIcon(artwork)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder.setColorized(true)
+        }
+        return builder.build()
+    }
+
+    private fun serviceActionIntent(requestCode: Int, action: String): PendingIntent {
+        return PendingIntent.getService(
+            this,
+            requestCode,
+            Intent(this, MediaPlaybackService::class.java).apply { this.action = action },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     private fun createNotificationChannel() {
@@ -214,7 +451,7 @@ class MediaPlaybackService : Service() {
                 "Background Audio",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Lock-screen media controls for YouTube and YouTube Music"
+                description = "Lock-screen media controls and cover art for YouTube and YouTube Music"
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
@@ -223,6 +460,7 @@ class MediaPlaybackService : Service() {
     }
 
     private fun stopForegroundCompat() {
+        isInForeground = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -233,6 +471,8 @@ class MediaPlaybackService : Service() {
 
     override fun onDestroy() {
         MediaPlaybackBridge.isServiceRunning = false
+        artworkFetchJob?.cancel()
+        serviceScope.cancel()
         stopForegroundCompat()
         mediaSession?.isActive = false
         mediaSession?.release()
@@ -243,13 +483,21 @@ class MediaPlaybackService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        private const val MAX_ARTWORK_PX = 512
         const val CHANNEL_ID = "media_playback_channel"
         const val NOTIFICATION_ID = 4102
         const val ACTION_UPDATE = "com.example.action.MEDIA_UPDATE"
         const val ACTION_TOGGLE_PLAY_PAUSE = "com.example.action.MEDIA_TOGGLE"
+        const val ACTION_PREV = "com.example.action.MEDIA_PREV"
+        const val ACTION_NEXT = "com.example.action.MEDIA_NEXT"
         const val ACTION_STOP = "com.example.action.MEDIA_STOP"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_SUBTITLE = "extra_subtitle"
+        const val EXTRA_ALBUM = "extra_album"
+        const val EXTRA_ARTWORK_URL = "extra_artwork_url"
+        const val EXTRA_POSITION_MS = "extra_position_ms"
+        const val EXTRA_DURATION_MS = "extra_duration_ms"
+        const val EXTRA_PLAYBACK_RATE = "extra_playback_rate"
         const val EXTRA_IS_PLAYING = "extra_is_playing"
     }
 }

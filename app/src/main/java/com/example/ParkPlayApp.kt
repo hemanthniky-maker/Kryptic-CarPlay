@@ -5,6 +5,7 @@ import com.example.data.ParkPlayDatabase
 import com.example.data.ParkPlayRepository
 import com.example.data.SettingsRepository
 import com.example.util.AdBlocker
+import com.example.util.PlaybackHandoffCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,6 +26,10 @@ class AppContainer(application: Application) {
 
     val settingsRepository: SettingsRepository by lazy {
         SettingsRepository(application)
+    }
+
+    val handoffCoordinator: PlaybackHandoffCoordinator by lazy {
+        PlaybackHandoffCoordinator()
     }
 }
 

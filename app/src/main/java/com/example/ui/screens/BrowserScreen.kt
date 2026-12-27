@@ -125,6 +125,7 @@ import com.example.util.CarKeyboardFieldKind
 import com.example.util.CarKeyboardState
 import com.example.util.CarKeyboardTarget
 import com.example.util.KrypticKeyboardJsBridge
+import com.example.util.PlaybackHandoffCoordinator
 import com.example.util.UrlUtils
 import com.example.util.VideoAspectMode
 import com.example.util.WebInputBridge
@@ -139,6 +140,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 fun BrowserScreen(
     isVisible: Boolean,
     isExternalCarDisplay: Boolean,
+    displayId: Int = 0,
+    handoffCoordinator: PlaybackHandoffCoordinator? = null,
+    pendingHandoffSeek: Pair<Double, Boolean>? = null,
+    onPendingHandoffSeekConsumed: () -> Unit = {},
     touchRecoveryTick: Int,
     state: BrowserUiState,
     settings: AppSettings,
@@ -560,17 +565,59 @@ fun BrowserScreen(
         }
 
         MediaPlaybackBridge.callback = object : MediaControlCallback {
-            override fun onPlayPauseFromNotification() {
+            private fun pushRefreshedMediaState() {
+                pollMediaState(webView) { media ->
+                    onVideoPlayerStateUpdated(media)
+                    if (media.hasActiveVideo) {
+                        val title = media.videoTitle.ifBlank { latestPageTitle }
+                        val subtitle = media.videoArtist.ifBlank { UrlUtils.extractHost(latestCurrentUrl) }
+                        MediaPlaybackBridge.startOrUpdate(
+                            context = context,
+                            title = title,
+                            subtitle = subtitle,
+                            album = media.videoAlbum,
+                            artworkUrl = media.artworkUrl,
+                            positionMs = (media.currentTimeSec * 1000.0).toLong(),
+                            durationMs = (media.durationSec * 1000.0).toLong(),
+                            playbackRate = media.playbackRate,
+                            isPlaying = media.isPlaying
+                        )
+                    }
+                }
+            }
+
+            override fun onPlayFromNotification() {
                 mainHandler.post {
-                    webView.evaluateJavascript(UrlUtils.buildPlayPauseScript()) {
-                        pollMediaState(webView) { media ->
-                            onVideoPlayerStateUpdated(media)
-                            if (media.hasActiveVideo) {
-                                val title = media.videoTitle.ifBlank { latestPageTitle }
-                                val host = UrlUtils.extractHost(latestCurrentUrl)
-                                MediaPlaybackBridge.startOrUpdate(context, title, host, media.isPlaying)
-                            }
-                        }
+                    webView.evaluateJavascript(UrlUtils.buildPlayScript()) { pushRefreshedMediaState() }
+                }
+            }
+
+            override fun onPauseFromNotification() {
+                mainHandler.post {
+                    webView.evaluateJavascript(UrlUtils.buildPauseScript()) { pushRefreshedMediaState() }
+                }
+            }
+
+            override fun onSkipNextFromNotification() {
+                mainHandler.post {
+                    webView.evaluateJavascript(UrlUtils.buildSkipNextScript()) {
+                        mainHandler.postDelayed({ pushRefreshedMediaState() }, 450L)
+                    }
+                }
+            }
+
+            override fun onSkipPreviousFromNotification() {
+                mainHandler.post {
+                    webView.evaluateJavascript(UrlUtils.buildSkipPreviousScript()) {
+                        mainHandler.postDelayed({ pushRefreshedMediaState() }, 450L)
+                    }
+                }
+            }
+
+            override fun onSeekToFromNotification(positionMs: Long) {
+                mainHandler.post {
+                    webView.evaluateJavascript(UrlUtils.buildSeekToScript(positionMs / 1000.0)) {
+                        pushRefreshedMediaState()
                     }
                 }
             }
@@ -586,6 +633,7 @@ fun BrowserScreen(
         }
 
         onDispose {
+            handoffCoordinator?.clearForDisplay(displayId)
             MediaPlaybackBridge.callback = null
             MediaPlaybackBridge.stop(context)
             // Do NOT destroy WebView on minor recomposition; clean up only when truly leaving composition
@@ -710,7 +758,58 @@ fun BrowserScreen(
         }
     }
 
-    // Keep foreground MediaSession notification synced for phone lock-screen audio on YouTube / YouTube Music
+    // Publish current tab URL to handoff coordinator so car display can pull non-media pages too
+    LaunchedEffect(state.currentUrl, displayId, handoffCoordinator) {
+        if (state.currentUrl.isNotBlank() && !state.currentUrl.equals("about:blank", ignoreCase = true)) {
+            handoffCoordinator?.updateActive(
+                url = state.currentUrl,
+                currentTimeSec = state.videoPlayerState.currentTimeSec,
+                wasPlaying = state.videoPlayerState.isPlaying,
+                displayId = displayId
+            )
+        }
+    }
+
+    // Pause phone audio/video immediately when Android Auto pulls this live tab
+    LaunchedEffect(webView, handoffCoordinator, displayId) {
+        handoffCoordinator?.pauseSourceDisplayId?.collect { sourceId ->
+            if (sourceId == displayId) {
+                webView.evaluateJavascript(
+                    "(function(){document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});})();",
+                    null
+                )
+                MediaPlaybackBridge.stop(context)
+            }
+        }
+    }
+
+    // Auto-seek and optionally resume playback once a handed-off video finishes initializing
+    LaunchedEffect(webView, pendingHandoffSeek) {
+        val pending = pendingHandoffSeek ?: return@LaunchedEffect
+        val (targetSec, autoPlay) = pending
+        var applied = false
+        repeat(30) {
+            if (applied) return@repeat
+            pollMediaState(webView) { media ->
+                if (media.hasActiveVideo && !applied) {
+                    applied = true
+                    if (targetSec >= 3.0) {
+                        webView.evaluateJavascript(UrlUtils.buildSeekToScript(targetSec), null)
+                    }
+                    if (autoPlay) {
+                        webView.evaluateJavascript(UrlUtils.buildPlayScript(), null)
+                    }
+                    onPendingHandoffSeekConsumed()
+                }
+            }
+            delay(400L)
+        }
+        if (!applied) {
+            onPendingHandoffSeekConsumed()
+        }
+    }
+
+    // Keep foreground MediaSession notification synced with cover art, seek bar, & controls for phone lock screen
     LaunchedEffect(webView, state.currentUrl) {
         if (!BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(state.currentUrl)) {
             MediaPlaybackBridge.stop(context)
@@ -719,7 +818,17 @@ fun BrowserScreen(
         while (true) {
             pollMediaState(webView) { media ->
                 val activeTitle = media.videoTitle.ifBlank { latestPageTitle }
-                val host = UrlUtils.extractHost(latestCurrentUrl)
+                val subtitle = media.videoArtist.ifBlank { UrlUtils.extractHost(latestCurrentUrl) }
+                val posMs = (media.currentTimeSec * 1000.0).toLong()
+                val durMs = (media.durationSec * 1000.0).toLong()
+                if (media.hasActiveVideo) {
+                    handoffCoordinator?.updateActive(
+                        url = latestCurrentUrl,
+                        currentTimeSec = media.currentTimeSec,
+                        wasPlaying = media.isPlaying,
+                        displayId = displayId
+                    )
+                }
                 if (media.hasActiveVideo && media.isPlaying) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         !requestedNotifPermission &&
@@ -731,14 +840,34 @@ fun BrowserScreen(
                         requestedNotifPermission = true
                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
-                    MediaPlaybackBridge.startOrUpdate(context, activeTitle, host, isPlaying = true)
+                    MediaPlaybackBridge.startOrUpdate(
+                        context = context,
+                        title = activeTitle,
+                        subtitle = subtitle,
+                        album = media.videoAlbum,
+                        artworkUrl = media.artworkUrl,
+                        positionMs = posMs,
+                        durationMs = durMs,
+                        playbackRate = media.playbackRate,
+                        isPlaying = true
+                    )
                 } else if (MediaPlaybackBridge.isServiceRunning && media.hasActiveVideo && !media.isPlaying) {
-                    MediaPlaybackBridge.startOrUpdate(context, activeTitle, host, isPlaying = false)
+                    MediaPlaybackBridge.startOrUpdate(
+                        context = context,
+                        title = activeTitle,
+                        subtitle = subtitle,
+                        album = media.videoAlbum,
+                        artworkUrl = media.artworkUrl,
+                        positionMs = posMs,
+                        durationMs = durMs,
+                        playbackRate = media.playbackRate,
+                        isPlaying = false
+                    )
                 } else if (MediaPlaybackBridge.isServiceRunning && !media.hasActiveVideo) {
                     MediaPlaybackBridge.stop(context)
                 }
             }
-            delay(2500L)
+            delay(1500L)
         }
     }
 
@@ -1460,7 +1589,10 @@ private fun pollMediaState(
                     playbackRate = unwrapped.optDouble("rate", 1.0).toFloat().takeIf { it.isFinite() } ?: 1.0f,
                     videoWidth = unwrapped.optInt("videoWidth", 0),
                     videoHeight = unwrapped.optInt("videoHeight", 0),
-                    videoTitle = unwrapped.optString("title", "")
+                    videoTitle = unwrapped.optString("title", ""),
+                    videoArtist = unwrapped.optString("artist", ""),
+                    videoAlbum = unwrapped.optString("album", ""),
+                    artworkUrl = unwrapped.optString("artworkUrl", "")
                 )
             )
         }

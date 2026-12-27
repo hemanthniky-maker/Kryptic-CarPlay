@@ -309,11 +309,56 @@ object UrlUtils {
     fun buildMediaStatePollScript(): String = """
         (function() {
             var v = $ACTIVE_VIDEO_JS;
-            var titleEl = document.querySelector('.slim-video-information-title, .ytm-slim-video-information-title, h1.ytd-watch-metadata, h1.title');
-            var rawTitle = (titleEl && titleEl.textContent) ? titleEl.textContent.trim() : (document.title || '');
-            rawTitle = rawTitle.replace(/\s*-\s*YouTube\s*$/i, '').trim();
+            var ms = (navigator && navigator.mediaSession && navigator.mediaSession.metadata) ? navigator.mediaSession.metadata : null;
+            var titleEl = document.querySelector('ytmusic-player-bar .title, .slim-video-information-title, .ytm-slim-video-information-title, h1.ytd-watch-metadata, h1.title');
+            var rawTitle = (ms && ms.title) ? String(ms.title).trim() : ((titleEl && titleEl.textContent) ? titleEl.textContent.trim() : (document.title || ''));
+            rawTitle = rawTitle.replace(/\s*-\s*YouTube(\s*Music)?\s*$/i, '').trim();
+
+            var artistEl = document.querySelector('ytmusic-player-bar .byline a, .slim-owner-icon-and-title .ytm-slim-owner-name, ytd-video-owner-renderer #channel-name a, .ytm-channel-name');
+            var artist = (ms && ms.artist) ? String(ms.artist).trim() : ((artistEl && artistEl.textContent) ? artistEl.textContent.trim() : '');
+            var album = (ms && ms.album) ? String(ms.album).trim() : '';
+
+            var artworkUrl = '';
+            try {
+                if (ms && ms.artwork && ms.artwork.length) {
+                    var bestScore = -1;
+                    for (var i = 0; i < ms.artwork.length; i++) {
+                        var art = ms.artwork[i];
+                        if (!art || !art.src) continue;
+                        var src = String(art.src);
+                        if (src.indexOf('http') !== 0) continue;
+                        var sizeMatch = String(art.sizes || '').match(/(\d+)\s*x\s*(\d+)/i);
+                        var area = sizeMatch ? (parseInt(sizeMatch[1], 10) * parseInt(sizeMatch[2], 10)) : 250000;
+                        // Prefer crisp ~512px artwork without grabbing unnecessarily huge 4K posters
+                        var score = (area <= 1024 * 1024) ? area : (1024 * 1024 - 1);
+                        if (score >= bestScore) {
+                            bestScore = score;
+                            artworkUrl = src;
+                        }
+                    }
+                }
+                if (!artworkUrl) {
+                    var og = document.querySelector('meta[property="og:image"], meta[name="twitter:image"]');
+                    if (og && og.content && og.content.indexOf('http') === 0) artworkUrl = og.content;
+                }
+                if (!artworkUrl && v && v.poster && v.poster.indexOf('http') === 0) {
+                    artworkUrl = v.poster;
+                }
+                if (!artworkUrl && /youtube\.com|youtu\.be/i.test(location.hostname)) {
+                    var vid = '';
+                    try {
+                        var params = new URLSearchParams(location.search || '');
+                        vid = params.get('v') || '';
+                        if (!vid && location.pathname.indexOf('/shorts/') === 0) {
+                            vid = location.pathname.split('/')[2] || '';
+                        }
+                    } catch (e) {}
+                    if (vid) artworkUrl = 'https://i.ytimg.com/vi/' + vid + '/hqdefault.jpg';
+                }
+            } catch (e) {}
+
             if (!v) {
-                return JSON.stringify({ hasVideo: false, playing: false, currentTime: 0, duration: 0, muted: false, rate: 1, videoWidth: 0, videoHeight: 0, title: rawTitle });
+                return JSON.stringify({ hasVideo: false, playing: false, currentTime: 0, duration: 0, muted: false, rate: 1, videoWidth: 0, videoHeight: 0, title: rawTitle, artist: artist, album: album, artworkUrl: artworkUrl });
             }
             var dur = (typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0) ? v.duration : 0;
             var cur = (typeof v.currentTime === 'number' && isFinite(v.currentTime) && v.currentTime >= 0) ? v.currentTime : 0;
@@ -326,7 +371,10 @@ object UrlUtils {
                 rate: (typeof v.playbackRate === 'number' && isFinite(v.playbackRate)) ? v.playbackRate : 1,
                 videoWidth: v.videoWidth || 0,
                 videoHeight: v.videoHeight || 0,
-                title: rawTitle
+                title: rawTitle,
+                artist: artist,
+                album: album,
+                artworkUrl: artworkUrl
             });
         })();
     """.trimIndent()
@@ -342,6 +390,63 @@ object UrlUtils {
                 v.pause();
                 return 'PAUSED';
             }
+        })();
+    """.trimIndent()
+
+    fun buildPlayScript(): String = """
+        (function() {
+            var v = $ACTIVE_VIDEO_JS;
+            if (!v) return 'NO_VIDEO';
+            if (v.paused || v.ended) {
+                v.play().catch(function(){});
+            }
+            return 'PLAYING';
+        })();
+    """.trimIndent()
+
+    fun buildPauseScript(): String = """
+        (function() {
+            var v = $ACTIVE_VIDEO_JS;
+            if (!v) return 'NO_VIDEO';
+            v.pause();
+            return 'PAUSED';
+        })();
+    """.trimIndent()
+
+    fun buildSkipNextScript(): String = """
+        (function() {
+            var btn = document.querySelector(
+                'ytmusic-player-bar .next-button, .ytp-next-button, button[aria-label*="Next song" i], button[aria-label*="Next video" i], button[aria-label="Next" i]'
+            );
+            if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+                btn.click();
+                return 'CLICKED_NEXT';
+            }
+            var v = $ACTIVE_VIDEO_JS;
+            if (v) {
+                var dur = (typeof v.duration === 'number' && isFinite(v.duration) && v.duration > 0) ? v.duration : Number.MAX_SAFE_INTEGER;
+                v.currentTime = Math.max(0, Math.min(dur, (v.currentTime || 0) + 10));
+                return 'SEEK_FWD';
+            }
+            return 'NO_VIDEO';
+        })();
+    """.trimIndent()
+
+    fun buildSkipPreviousScript(): String = """
+        (function() {
+            var btn = document.querySelector(
+                'ytmusic-player-bar .previous-button, .ytp-prev-button, button[aria-label*="Previous song" i], button[aria-label*="Previous video" i], button[aria-label="Previous" i]'
+            );
+            if (btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+                btn.click();
+                return 'CLICKED_PREV';
+            }
+            var v = $ACTIVE_VIDEO_JS;
+            if (v) {
+                v.currentTime = Math.max(0, (v.currentTime || 0) - 10);
+                return 'SEEK_BACK';
+            }
+            return 'NO_VIDEO';
         })();
     """.trimIndent()
 

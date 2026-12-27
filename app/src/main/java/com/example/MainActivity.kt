@@ -54,6 +54,8 @@ import com.example.ui.components.ParkPlayBottomBar
 import com.example.ui.components.ParkPlayNavRail
 import com.example.ui.components.ParkedSafetyDialog
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import com.example.util.PlaybackHandoffCoordinator
 import com.example.ui.screens.BrowserScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LocalVideoPlayerScreen
@@ -77,16 +79,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Allow car projection activity to stay interactive while the phone is locked,
-        // without forcing the phone screen back on.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(false)
-        } else {
-            @Suppress("DEPRECATION")
-            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
-        }
 
         val darkBar = ObsidianBase.toArgb()
         enableEdgeToEdge(
@@ -118,6 +110,7 @@ class MainActivity : ComponentActivity() {
                 ParkPlayRoot(
                     viewModel = viewModel,
                     localMediaViewModel = localMediaViewModel,
+                    handoffCoordinator = appContainer.handoffCoordinator,
                     isExternalCarDisplay = isExternalCarDisplay,
                     touchRecoveryTick = touchRecoveryTick.intValue,
                     onPlaybackWakeLockChanged = { shouldHold ->
@@ -247,6 +240,7 @@ class MainActivity : ComponentActivity() {
 private fun ParkPlayRoot(
     viewModel: ParkPlayViewModel,
     localMediaViewModel: LocalMediaViewModel,
+    handoffCoordinator: PlaybackHandoffCoordinator,
     isExternalCarDisplay: Boolean,
     touchRecoveryTick: Int,
     onPlaybackWakeLockChanged: (Boolean) -> Unit,
@@ -255,13 +249,30 @@ private fun ParkPlayRoot(
     onLandscapeLockChanged: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val currentView = LocalView.current
+    val currentDisplayId = currentView.display?.displayId ?: Display.DEFAULT_DISPLAY
     val currentDest by viewModel.currentDestination.collectAsStateWithLifecycle()
     val browserState by viewModel.browserState.collectAsStateWithLifecycle()
+    val pendingHandoffSeek by viewModel.pendingHandoffSeek.collectAsStateWithLifecycle()
     val localMediaState by localMediaViewModel.uiState.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val showSafetyDialog by viewModel.showSafetyDialog.collectAsStateWithLifecycle()
     val isLandscapeLocked by viewModel.isLandscapeLocked.collectAsStateWithLifecycle()
+
+    // On Android Auto launch, seamlessly resume the active phone tab at its live timestamp
+    LaunchedEffect(isExternalCarDisplay, currentDisplayId) {
+        if (isExternalCarDisplay && !browserState.hasStartedSession) {
+            val snapshot = handoffCoordinator.consumeForDisplay(currentDisplayId)
+            if (snapshot != null && snapshot.url.isNotBlank()) {
+                viewModel.openHandoffUrl(
+                    url = snapshot.url,
+                    seekSec = snapshot.currentTimeSec,
+                    autoPlay = snapshot.wasPlaying
+                )
+            }
+        }
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val historyClearedMsg = stringResource(R.string.history_cleared)
@@ -383,6 +394,10 @@ private fun ParkPlayRoot(
                             BrowserScreen(
                                 isVisible = isBrowserVisible,
                                 isExternalCarDisplay = isExternalCarDisplay,
+                                displayId = currentDisplayId,
+                                handoffCoordinator = handoffCoordinator,
+                                pendingHandoffSeek = pendingHandoffSeek,
+                                onPendingHandoffSeekConsumed = { viewModel.consumePendingHandoffSeek() },
                                 touchRecoveryTick = touchRecoveryTick,
                                 state = browserState,
                                 settings = settings,

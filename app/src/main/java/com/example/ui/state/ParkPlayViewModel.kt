@@ -54,6 +54,9 @@ data class VideoPlayerState(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val videoTitle: String = "",
+    val videoArtist: String = "",
+    val videoAlbum: String = "",
+    val artworkUrl: String = "",
     val hasActiveVideo: Boolean = false
 )
 
@@ -116,6 +119,9 @@ class ParkPlayViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
 
+    private val _pendingHandoffSeek = MutableStateFlow<Pair<Double, Boolean>?>(null)
+    val pendingHandoffSeek: StateFlow<Pair<Double, Boolean>?> = _pendingHandoffSeek.asStateFlow()
+
     init {
         viewModelScope.launch {
             repository.seedDefaultsIfEmpty()
@@ -139,6 +145,7 @@ class ParkPlayViewModel(
     }
 
     private fun closeBrowserTabSession() {
+        _pendingHandoffSeek.value = null
         val currentAspect = _browserState.value.videoAspectMode
         val defaultDesktop = settings.value.desktopModeDefault
         _browserState.value = BrowserUiState(
@@ -146,6 +153,17 @@ class ParkPlayViewModel(
             videoAspectMode = currentAspect,
             hasStartedSession = false
         )
+    }
+
+    fun openHandoffUrl(url: String, seekSec: Double, autoPlay: Boolean) {
+        if (seekSec >= 3.0 || autoPlay) {
+            _pendingHandoffSeek.value = seekSec.coerceAtLeast(0.0) to autoPlay
+        }
+        openUrlInBrowser(url)
+    }
+
+    fun consumePendingHandoffSeek() {
+        _pendingHandoffSeek.value = null
     }
 
     fun openUrlInBrowser(rawInput: String) {
