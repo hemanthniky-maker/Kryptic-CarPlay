@@ -250,6 +250,11 @@ fun BrowserScreen(
             }
 
             val webViewRef = this
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching {
+                    setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                }
+            }
             CookieManager.getInstance().apply {
                 setAcceptCookie(true)
                 setAcceptThirdPartyCookies(webViewRef, true)
@@ -410,9 +415,6 @@ fun BrowserScreen(
                 if (BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(url)) {
                     view?.evaluateJavascript(BackgroundAudioKeepAlive.buildVisibilityKeepAliveScript(), null)
                 }
-                if (latestAdShieldEnabled.get()) {
-                    view?.evaluateJavascript(AdBlocker.buildCosmeticAndSkipScript(), null)
-                }
             }
 
             override fun onPageCommitVisible(view: WebView?, url: String?) {
@@ -481,10 +483,14 @@ fun BrowserScreen(
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            private var lastReportedProgress = -1
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                onProgressChanged(newProgress)
-                if (view != null) {
-                    onNavigationStateChanged(view.canGoBack(), view.canGoForward())
+                if (newProgress == 100 || newProgress < lastReportedProgress || newProgress - lastReportedProgress >= 8) {
+                    lastReportedProgress = newProgress
+                    onProgressChanged(newProgress)
+                    if (view != null && (newProgress == 100 || newProgress <= 10)) {
+                        onNavigationStateChanged(view.canGoBack(), view.canGoForward())
+                    }
                 }
             }
 
@@ -753,7 +759,7 @@ fun BrowserScreen(
         if (isVisible && (state.isCinemaExpanded || state.isNativeFullscreen)) {
             while (true) {
                 pollMediaState(webView, onVideoPlayerStateUpdated)
-                delay(450L)
+                delay(750L)
             }
         }
     }
@@ -809,18 +815,22 @@ fun BrowserScreen(
         }
     }
 
-    // Keep foreground MediaSession notification synced with cover art, seek bar, & controls for phone lock screen
+    // Keep foreground MediaSession notification synced with cover art, seek bar, & controls without Binder/Intent spam
     LaunchedEffect(webView, state.currentUrl) {
         if (!BackgroundAudioKeepAlive.isYouTubeOrMusicUrl(state.currentUrl)) {
             MediaPlaybackBridge.stop(context)
             return@LaunchedEffect
         }
+        var lastIntentKey = ""
+        var lastIntentSentAtMs = 0L
+        var lastIntentPosMs = -1L
         while (true) {
             pollMediaState(webView) { media ->
                 val activeTitle = media.videoTitle.ifBlank { latestPageTitle }
                 val subtitle = media.videoArtist.ifBlank { UrlUtils.extractHost(latestCurrentUrl) }
                 val posMs = (media.currentTimeSec * 1000.0).toLong()
                 val durMs = (media.durationSec * 1000.0).toLong()
+                val nowMs = android.os.SystemClock.elapsedRealtime()
                 if (media.hasActiveVideo) {
                     handoffCoordinator?.updateActive(
                         url = latestCurrentUrl,
@@ -829,6 +839,18 @@ fun BrowserScreen(
                         displayId = displayId
                     )
                 }
+                val intentKey = "$activeTitle|$subtitle|${media.videoAlbum}|${media.artworkUrl}|$durMs|${media.playbackRate}|${media.isPlaying}"
+                val expectedPosMs = if (media.isPlaying && lastIntentPosMs >= 0L) {
+                    lastIntentPosMs + ((nowMs - lastIntentSentAtMs) * media.playbackRate).toLong()
+                } else {
+                    lastIntentPosMs
+                }
+                val posJumped = lastIntentPosMs < 0L || kotlin.math.abs(posMs - expectedPosMs) > 2_500L
+                val shouldDispatch = !MediaPlaybackBridge.isServiceRunning ||
+                    intentKey != lastIntentKey ||
+                    posJumped ||
+                    (media.isPlaying && nowMs - lastIntentSentAtMs > 15_000L)
+
                 if (media.hasActiveVideo && media.isPlaying) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                         !requestedNotifPermission &&
@@ -840,34 +862,46 @@ fun BrowserScreen(
                         requestedNotifPermission = true
                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
-                    MediaPlaybackBridge.startOrUpdate(
-                        context = context,
-                        title = activeTitle,
-                        subtitle = subtitle,
-                        album = media.videoAlbum,
-                        artworkUrl = media.artworkUrl,
-                        positionMs = posMs,
-                        durationMs = durMs,
-                        playbackRate = media.playbackRate,
-                        isPlaying = true
-                    )
+                    if (shouldDispatch) {
+                        lastIntentKey = intentKey
+                        lastIntentSentAtMs = nowMs
+                        lastIntentPosMs = posMs
+                        MediaPlaybackBridge.startOrUpdate(
+                            context = context,
+                            title = activeTitle,
+                            subtitle = subtitle,
+                            album = media.videoAlbum,
+                            artworkUrl = media.artworkUrl,
+                            positionMs = posMs,
+                            durationMs = durMs,
+                            playbackRate = media.playbackRate,
+                            isPlaying = true
+                        )
+                    }
                 } else if (MediaPlaybackBridge.isServiceRunning && media.hasActiveVideo && !media.isPlaying) {
-                    MediaPlaybackBridge.startOrUpdate(
-                        context = context,
-                        title = activeTitle,
-                        subtitle = subtitle,
-                        album = media.videoAlbum,
-                        artworkUrl = media.artworkUrl,
-                        positionMs = posMs,
-                        durationMs = durMs,
-                        playbackRate = media.playbackRate,
-                        isPlaying = false
-                    )
+                    if (shouldDispatch) {
+                        lastIntentKey = intentKey
+                        lastIntentSentAtMs = nowMs
+                        lastIntentPosMs = posMs
+                        MediaPlaybackBridge.startOrUpdate(
+                            context = context,
+                            title = activeTitle,
+                            subtitle = subtitle,
+                            album = media.videoAlbum,
+                            artworkUrl = media.artworkUrl,
+                            positionMs = posMs,
+                            durationMs = durMs,
+                            playbackRate = media.playbackRate,
+                            isPlaying = false
+                        )
+                    }
                 } else if (MediaPlaybackBridge.isServiceRunning && !media.hasActiveVideo) {
+                    lastIntentKey = ""
+                    lastIntentPosMs = -1L
                     MediaPlaybackBridge.stop(context)
                 }
             }
-            delay(1500L)
+            delay(2500L)
         }
     }
 

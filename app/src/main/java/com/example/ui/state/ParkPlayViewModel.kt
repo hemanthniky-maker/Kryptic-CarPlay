@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface BrowserCommand {
     data class LoadUrl(val url: String, val clearHistory: Boolean = false) : BrowserCommand
@@ -118,6 +120,9 @@ class ParkPlayViewModel(
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private val pendingBlockedAdsCount = AtomicInteger(0)
+    private val lastBlockedAdsFlushMs = AtomicLong(0L)
 
     private val _pendingHandoffSeek = MutableStateFlow<Pair<Double, Boolean>?>(null)
     val pendingHandoffSeek: StateFlow<Pair<Double, Boolean>?> = _pendingHandoffSeek.asStateFlow()
@@ -396,6 +401,7 @@ class ParkPlayViewModel(
 
     fun onPageFinished(title: String, url: String, canGoBack: Boolean, canGoForward: Boolean) {
         val cleanTitle = title.ifBlank { UrlUtils.extractHost(url) }
+        val pendingAds = pendingBlockedAdsCount.getAndSet(0)
         _browserState.update {
             it.copy(
                 currentUrl = url,
@@ -405,6 +411,7 @@ class ParkPlayViewModel(
                 progress = 100,
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
+                blockedAdsCount = it.blockedAdsCount + pendingAds,
                 errorMessage = null
             )
         }
@@ -560,7 +567,15 @@ class ParkPlayViewModel(
     }
 
     fun onAdRequestBlocked() {
-        _browserState.update { it.copy(blockedAdsCount = it.blockedAdsCount + 1) }
+        pendingBlockedAdsCount.incrementAndGet()
+        val now = System.currentTimeMillis()
+        val lastFlush = lastBlockedAdsFlushMs.get()
+        if (now - lastFlush >= 750L && lastBlockedAdsFlushMs.compareAndSet(lastFlush, now)) {
+            val flushed = pendingBlockedAdsCount.getAndSet(0)
+            if (flushed > 0) {
+                _browserState.update { it.copy(blockedAdsCount = it.blockedAdsCount + flushed) }
+            }
+        }
     }
 
     fun updateSearchEngine(engine: SearchEngine) = viewModelScope.launch {

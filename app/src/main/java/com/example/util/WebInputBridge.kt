@@ -237,9 +237,17 @@ object WebInputBridge {
             }
 
             function handleUserFocus(ev) {
-                var path = (typeof ev.composedPath === 'function') ? ev.composedPath() : [ev.target];
+                var t = ev && ev.target;
+                if (t && t.tagName && ev.type !== 'focusin') {
+                    var fastTag = t.tagName.toUpperCase();
+                    if (fastTag !== 'INPUT' && fastTag !== 'TEXTAREA' && !t.isContentEditable) return;
+                }
+                var path = (typeof ev.composedPath === 'function') ? ev.composedPath() : [t];
                 for (var i = 0; i < path.length; i++) {
                     var el = path[i];
+                    if (!el || !el.tagName) continue;
+                    var tag = el.tagName.toUpperCase();
+                    if (tag !== 'INPUT' && tag !== 'TEXTAREA' && !el.isContentEditable) continue;
                     if (!__kIsDecoyOrBlocked(el) && __kIsVisibleOnScreen(el)) {
                         window.__krypticActiveEl = el;
                         var kind = __kClassify(el);
@@ -283,25 +291,17 @@ object WebInputBridge {
                 if (!doc || doc.__krypticListenersAttached) return;
                 doc.__krypticListenersAttached = true;
                 doc.addEventListener('focusin', handleUserFocus, true);
-                doc.addEventListener('pointerup', handleUserFocus, true);
-                doc.addEventListener('click', handleUserFocus, true);
+                doc.addEventListener('click', handleUserFocus, { capture: true, passive: true });
                 doc.addEventListener('submit', handleSearchSubmit, true);
                 doc.addEventListener('keydown', handleEnterKey, true);
             }
 
             attachDocListeners(document);
 
-            // Attach listeners to dynamically mounted same-origin iframes without hijacking focus
-            var frameTimer = null;
-            var observer = new MutationObserver(function() {
-                if (frameTimer) clearTimeout(frameTimer);
-                frameTimer = setTimeout(function() {
-                    __kCollectDocs().forEach(attachDocListeners);
-                }, 250);
-            });
-            try {
-                observer.observe(document.documentElement || document, { childList: true, subtree: true });
-            } catch (e) {}
+            // Attach listeners lazily to same-origin iframes (never run a subtree MutationObserver on SPAs like YouTube)
+            setTimeout(function() {
+                __kCollectDocs().forEach(attachDocListeners);
+            }, 1500);
         })();
     """.trimIndent()
 

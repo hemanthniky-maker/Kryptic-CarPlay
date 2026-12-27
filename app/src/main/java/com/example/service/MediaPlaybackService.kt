@@ -14,7 +14,9 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
+import android.view.KeyEvent
 import com.example.MainActivity
 import com.example.R
 import kotlinx.coroutines.CoroutineScope
@@ -147,6 +149,35 @@ class MediaPlaybackService : Service() {
 
                 override fun onSkipToPrevious() {
                     MediaPlaybackBridge.callback?.onSkipPreviousFromNotification()
+                }
+
+                override fun onCustomAction(action: String, extras: Bundle?) {
+                    when (action) {
+                        ACTION_CUSTOM_PREV -> MediaPlaybackBridge.callback?.onSkipPreviousFromNotification()
+                        ACTION_CUSTOM_NEXT -> MediaPlaybackBridge.callback?.onSkipNextFromNotification()
+                    }
+                }
+
+                override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                    val keyEvent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                    }
+                    if (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN && keyEvent.repeatCount == 0) {
+                        when (keyEvent.keyCode) {
+                            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                                MediaPlaybackBridge.callback?.onSkipPreviousFromNotification()
+                                return true
+                            }
+                            KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                                MediaPlaybackBridge.callback?.onSkipNextFromNotification()
+                                return true
+                            }
+                        }
+                    }
+                    return super.onMediaButtonEvent(mediaButtonIntent)
                 }
 
                 override fun onSeekTo(pos: Long) {
@@ -337,18 +368,40 @@ class MediaPlaybackService : Service() {
                 var actions = PlaybackState.ACTION_PLAY or
                     PlaybackState.ACTION_PAUSE or
                     PlaybackState.ACTION_PLAY_PAUSE or
-                    PlaybackState.ACTION_STOP or
-                    PlaybackState.ACTION_SKIP_TO_PREVIOUS or
-                    PlaybackState.ACTION_SKIP_TO_NEXT
+                    PlaybackState.ACTION_STOP
                 if (currentDurationMs > 0L) {
                     actions = actions or PlaybackState.ACTION_SEEK_TO
                 }
-                session.setPlaybackState(
-                    PlaybackState.Builder()
-                        .setActions(actions)
-                        .setState(stateCode, currentPositionMs, speed)
-                        .build()
-                )
+                val stateBuilder = PlaybackState.Builder()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // On Android 13–16, SystemUI ignores Notification.Action drawables when
+                    // ACTION_SKIP_TO_PREVIOUS / ACTION_SKIP_TO_NEXT are set and substitutes its
+                    // own thin hollow outlined icons. Placing CustomActions in slots 2 & 3 makes
+                    // SystemUI render our bold solid icons while onMediaButtonEvent keeps steering
+                    // wheel and Bluetooth next/prev keys working.
+                    stateBuilder.addCustomAction(
+                        PlaybackState.CustomAction.Builder(
+                            ACTION_CUSTOM_PREV,
+                            "Previous",
+                            R.drawable.ic_media_prev_bold
+                        ).build()
+                    )
+                    stateBuilder.addCustomAction(
+                        PlaybackState.CustomAction.Builder(
+                            ACTION_CUSTOM_NEXT,
+                            "Next",
+                            R.drawable.ic_media_next_bold
+                        ).build()
+                    )
+                } else {
+                    actions = actions or
+                        PlaybackState.ACTION_SKIP_TO_PREVIOUS or
+                        PlaybackState.ACTION_SKIP_TO_NEXT
+                }
+                stateBuilder
+                    .setActions(actions)
+                    .setState(stateCode, currentPositionMs, speed)
+                session.setPlaybackState(stateBuilder.build())
                 lastStateIsPlaying = isPlaying
                 lastStateRate = speed
                 lastStateDurationMs = currentDurationMs
@@ -556,6 +609,8 @@ class MediaPlaybackService : Service() {
         const val ACTION_TOGGLE_PLAY_PAUSE = "com.example.action.MEDIA_TOGGLE"
         const val ACTION_PREV = "com.example.action.MEDIA_PREV"
         const val ACTION_NEXT = "com.example.action.MEDIA_NEXT"
+        const val ACTION_CUSTOM_PREV = "com.example.action.MEDIA_CUSTOM_PREV"
+        const val ACTION_CUSTOM_NEXT = "com.example.action.MEDIA_CUSTOM_NEXT"
         const val ACTION_STOP = "com.example.action.MEDIA_STOP"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_SUBTITLE = "extra_subtitle"

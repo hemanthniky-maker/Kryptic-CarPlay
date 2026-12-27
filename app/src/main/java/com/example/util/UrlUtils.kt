@@ -306,7 +306,7 @@ object UrlUtils {
         })()
     """
 
-    fun buildMediaStatePollScript(): String = """
+    private val MEDIA_STATE_POLL_SCRIPT: String = """
         (function() {
             var v = $ACTIVE_VIDEO_JS;
             var ms = (navigator && navigator.mediaSession && navigator.mediaSession.metadata) ? navigator.mediaSession.metadata : null;
@@ -433,6 +433,8 @@ object UrlUtils {
             });
         })();
     """.trimIndent()
+
+    fun buildMediaStatePollScript(): String = MEDIA_STATE_POLL_SCRIPT
 
     fun buildPlayPauseScript(): String = """
         (function() {

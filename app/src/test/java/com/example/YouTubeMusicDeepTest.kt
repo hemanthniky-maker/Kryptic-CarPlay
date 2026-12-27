@@ -39,9 +39,17 @@ class YouTubeMusicDeepTest {
         assertFalse(AdBlocker.shouldBlock("https://music.youtube.com/"))
         assertFalse(AdBlocker.shouldBlock("https://music.youtube.com/youtubei/v1/att/get?prettyPrint=false"))
         assertFalse(AdBlocker.shouldBlock("https://music.youtube.com/youtubei/v1/browse"))
+        assertFalse(AdBlocker.shouldBlock("https://music.youtube.com/ptracking?ei=123"))
+        assertFalse(AdBlocker.shouldBlock("https://music.youtube.com/watch?v=abc&adformat=0"))
         assertFalse(AdBlocker.shouldBlock("https://lh3.googleusercontent.com/abc=w544-h544-l90-rj"))
         assertFalse(AdBlocker.shouldBlock("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"))
         assertFalse(AdBlocker.shouldBlock("https://rr1---sn-abc.googlevideo.com/videoplayback"))
+        assertFalse(AdBlocker.shouldBlock("https://jnn-pa.googleapis.com/\$rpc/google.internal.waa.v1.Waa/Create"))
+        assertFalse(AdBlocker.shouldBlock("https://youtubei.googleapis.com/youtubei/v1/player"))
+
+        // Blocked responses must include CORS header so YouTube/YT Music don't stall on CORS retries
+        val emptyResp = AdBlocker.emptyResponse("https://googleads.g.doubleclick.net/pagead/id")
+        assertEquals("*", emptyResp.responseHeaders["Access-Control-Allow-Origin"])
 
         // Real ads remain blocked
         assertTrue(AdBlocker.shouldBlock("https://googleads.g.doubleclick.net/pagead/id"))
@@ -49,12 +57,20 @@ class YouTubeMusicDeepTest {
         assertTrue(AdBlocker.shouldBlock("https://music.youtube.com/api/stats/ads?adformat=1"))
 
         val docStart = AdBlocker.buildDocumentStartYouTubeScript()
+        assertTrue(docStart.contains("music.youtube.com"))
         assertTrue(docStart.contains("/youtubei/v1/player"))
         assertTrue(docStart.contains("/youtubei/v1/next"))
         assertFalse("Should not prune /youtubei/v1/browse", docStart.contains("/youtubei/v1/browse"))
+        assertFalse("Should not delete ptrackingUrl", docStart.contains("ptrackingUrl"))
 
         val cosmetic = AdBlocker.buildCosmeticAndSkipScript()
+        assertTrue("Should bail out of JS mutation loop on music.youtube.com", cosmetic.contains("MUSIC_PASSIVE_CSS"))
         assertFalse("Should not hide tp-yt-iron-overlay-backdrop", cosmetic.contains("tp-yt-iron-overlay-backdrop"))
+        assertFalse("Should not hide ytmusic-mealbar-promo-renderer", cosmetic.contains("ytmusic-mealbar-promo-renderer"))
+        assertFalse("Should not match generic Skip aria-label buttons", cosmetic.contains("button[aria-label*=\"Skip\" i].ytp-button"))
+        assertFalse("Should not use expensive wildcard ad-banner CSS selector", cosmetic.contains("div[class*=\"ad-banner\"]"))
+        assertFalse("Should not force playbackRate = 16", cosmetic.contains("playbackRate = 16"))
+        assertFalse("Should not force currentTime seek jump", cosmetic.contains("video.currentTime = Math.max"))
     }
 
     @Test
@@ -132,11 +148,42 @@ class YouTubeMusicDeepTest {
         assertEquals(R.drawable.ic_media_pause_bold, notification.actions[1].getIcon().resId)
         assertEquals(R.drawable.ic_media_next_bold, notification.actions[2].getIcon().resId)
 
-        // Check icon resources are sized generously (32dp)
+        // Check icon resources are sized generously (48dp bold solid icons)
         val prevDrawable = context.getDrawable(R.drawable.ic_media_prev_bold)!!
         val nextDrawable = context.getDrawable(R.drawable.ic_media_next_bold)!!
-        assertTrue(prevDrawable.intrinsicWidth >= 32)
-        assertTrue(nextDrawable.intrinsicWidth >= 32)
+        assertTrue(prevDrawable.intrinsicWidth >= 48)
+        assertTrue(nextDrawable.intrinsicWidth >= 48)
+
+        // Verify Android 13+ PlaybackState uses CustomActions with our bold solid icons
+        // (so SystemUI renders our drawables instead of overriding with thin hollow icons)
+        val field = MediaPlaybackService::class.java.getDeclaredField("mediaSession").apply {
+            isAccessible = true
+        }
+        val session = field.get(service) as android.media.session.MediaSession
+        val playbackState = session.controller.playbackState
+            ?: org.robolectric.util.ReflectionHelpers.getField<android.media.session.PlaybackState?>(
+                service.let { session },
+                "mPlaybackState"
+            )
+            ?: shadowOf(session).let {
+                runCatching {
+                    it.javaClass.getMethod("getPlaybackState").invoke(it) as? android.media.session.PlaybackState
+                }.getOrNull()
+            }
+        assertNotNull("PlaybackState should be published on MediaSession", playbackState)
+        assertEquals(
+            0L,
+            playbackState!!.actions and android.media.session.PlaybackState.ACTION_SKIP_TO_PREVIOUS
+        )
+        assertEquals(
+            0L,
+            playbackState.actions and android.media.session.PlaybackState.ACTION_SKIP_TO_NEXT
+        )
+        assertEquals(2, playbackState.customActions.size)
+        assertEquals(MediaPlaybackService.ACTION_CUSTOM_PREV, playbackState.customActions[0].action)
+        assertEquals(R.drawable.ic_media_prev_bold, playbackState.customActions[0].icon)
+        assertEquals(MediaPlaybackService.ACTION_CUSTOM_NEXT, playbackState.customActions[1].action)
+        assertEquals(R.drawable.ic_media_next_bold, playbackState.customActions[1].icon)
 
         // Trigger Next, Prev, Toggle Pause, Toggle Play via service intents
         service.onStartCommand(Intent(context, MediaPlaybackService::class.java).apply {
@@ -152,6 +199,31 @@ class YouTubeMusicDeepTest {
             action = MediaPlaybackService.ACTION_TOGGLE_PLAY_PAUSE
         }, 0, 5)
         assertEquals(listOf("next", "prev", "pause", "play"), events)
+
+        // Verify steering-wheel / Bluetooth media keys still trigger next & prev
+        val nextKeyIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+            putExtra(
+                Intent.EXTRA_KEY_EVENT,
+                android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_NEXT)
+            )
+        }
+        val prevKeyIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+            putExtra(
+                Intent.EXTRA_KEY_EVENT,
+                android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            )
+        }
+        val cbField = android.media.session.MediaSession::class.java.getDeclaredField("mCallback").apply {
+            isAccessible = true
+        }
+        val callback = (cbField.get(session) as? android.media.session.MediaSession.Callback)
+        if (callback != null) {
+            callback.onCustomAction(MediaPlaybackService.ACTION_CUSTOM_NEXT, null)
+            callback.onCustomAction(MediaPlaybackService.ACTION_CUSTOM_PREV, null)
+            assertTrue(callback.onMediaButtonEvent(nextKeyIntent))
+            assertTrue(callback.onMediaButtonEvent(prevKeyIntent))
+            assertEquals(listOf("next", "prev", "pause", "play", "next", "prev", "next", "prev"), events)
+        }
 
         // Duplicate notification updates with identical metadata should NOT spam notify()
         val notifManager = context.getSystemService(android.app.NotificationManager::class.java)
